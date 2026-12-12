@@ -71,7 +71,7 @@ export function newKey(): string {
 
 // ---------- shared types ----------
 export type Customer = {
-  id: number; name: string; phone: string | null; address: string | null; notes: string | null; is_active: boolean;
+  id: number; name: string; name_hi: string | null; phone: string | null; address: string | null; notes: string | null; is_active: boolean;
   total_purchases: string; total_payments: string; balance: string; last_activity: string | null;
 };
 export type Product = {
@@ -80,17 +80,17 @@ export type Product = {
 };
 export type InvoiceItem = { line_no: number; product_id: number | null; name_en: string; name_hi: string | null; quantity: string; unit: string; rate: string; amount: string };
 export type Invoice = {
-  id: number; invoice_number: string; customer_id: number; customer_name: string; customer_phone: string | null;
+  id: number; invoice_number: string; customer_id: number; customer_name: string; customer_name_hi: string | null; customer_phone: string | null;
   invoice_date: string; status: "final" | "cancelled"; subtotal: string; previous_balance: string; payment_received: string;
   balance_after: string; notes: string | null; cancel_reason: string | null; created_at: string; items: InvoiceItem[];
   current_balance: string | null; whatsapp_message: string | null;
 };
 export type InvoiceSummary = {
-  id: number; invoice_number: string; customer_id: number; customer_name: string; invoice_date: string;
+  id: number; invoice_number: string; customer_id: number; customer_name: string; customer_name_hi: string | null; invoice_date: string;
   status: string; subtotal: string; payment_received: string; items_summary: string;
 };
 export type Payment = {
-  id: number; customer_id: number; customer_name: string; invoice_id: number | null; payment_date: string; amount: string;
+  id: number; customer_id: number; customer_name: string; customer_name_hi: string | null; invoice_id: number | null; payment_date: string; amount: string;
   mode: string; note: string | null; status: "active" | "void"; void_reason: string | null; created_at: string; balance_after: string | null;
 };
 export type LedgerRow = {
@@ -98,3 +98,11 @@ export type LedgerRow = {
   running_balance: string; invoice_id: number | null; invoice_number: string | null; payment_id: number | null;
 };
 export const UNITS = ["kg", "g", "litre", "ml", "piece", "packet", "dozen"] as const;
+/** Unit names for dropdowns. */
+export const UNIT_NAMES: Record<string, string> = {
+  kg: "kg", g: "gram", litre: "litre", ml: "ml", piece: "piece", packet: "packet", dozen: "dozen",
+};
+/** Compact version for the narrow unit box on the bill screen. */
+export const UNIT_SHORT: Record<string, string> = {
+  kg: "kg", g: "gram", litre: "litre", ml: "ml", piece: "piece", packet: "packet", dozen: "dozen",
+};

@@ -77,7 +77,7 @@ def _balance_rows(db: Session, positive: bool) -> list[dict]:
         t = totals.get(c.id)
         if not t or (t["balance"] <= 0 if positive else t["balance"] >= 0):
             continue
-        rows.append({"customer_id": c.id, "customer": c.name, "phone": c.phone or "",
+        rows.append({"customer_id": c.id, "customer": c.name, "customer_hi": c.name_hi or "", "phone": c.phone or "",
                      "purchases": t["total_purchases"], "payments": t["total_payments"],
                      "balance": abs(t["balance"]),
                      "last_activity": t["last_activity"].isoformat() if t["last_activity"] else ""})
@@ -249,16 +249,18 @@ def activity(db: Session, date_from: dt.date, date_to: dt.date) -> dict:
     for inv in invs:
         events[inv.invoice_date].append({
             "type": "bill", "id": inv.id, "created_at": inv.created_at, "customer_id": inv.customer_id,
-            "customer_name": inv.customer.name, "amount": money(inv.subtotal), "status": inv.status,
+            "customer_name": inv.customer.name, "customer_name_hi": inv.customer.name_hi,
+            "amount": money(inv.subtotal), "status": inv.status,
             "reference": inv.invoice_number,
             "detail": ", ".join(f"{i.name_en} {format_qty(i.quantity)}{i.unit}" for i in inv.items),
         })
-    pays = db.execute(select(Payment, Customer.name).join(Customer, Customer.id == Payment.customer_id)
+    pays = db.execute(select(Payment, Customer.name, Customer.name_hi).join(Customer, Customer.id == Payment.customer_id)
                       .where(Payment.payment_date.between(date_from, date_to)))
-    for p, name in pays:
+    for p, name, name_hi in pays:
         events[p.payment_date].append({
             "type": "jama", "id": p.id, "created_at": p.created_at, "customer_id": p.customer_id,
-            "customer_name": name, "amount": money(p.amount), "status": p.status, "reference": p.mode.upper(),
+            "customer_name": name, "customer_name_hi": name_hi, "amount": money(p.amount), "status": p.status,
+            "reference": p.mode.upper(),
             "detail": p.note or "", "invoice_id": p.invoice_id,
         })
 

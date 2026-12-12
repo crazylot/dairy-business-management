@@ -32,13 +32,13 @@ export default function LoginPage() {
         <div className="mb-6 text-center">
           <div className="text-5xl">🥛</div>
           <h1 className="mt-2 text-2xl font-bold text-brand-800">Dairy Bill</h1>
-          <p className="text-stone-500">Login / लॉगिन करें</p>
+          <p className="text-stone-500">Login</p>
         </div>
         <form onSubmit={submit} className="space-y-4">
-          <Field label="Username / यूज़रनेम">
+          <Field label="Username">
             <Input value={username} onChange={(e) => setUsername(e.target.value)} autoCapitalize="none" autoComplete="username" required autoFocus />
           </Field>
-          <Field label="Password / पासवर्ड">
+          <Field label="Password">
             <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required />
           </Field>
           <ErrorBox message={error} />

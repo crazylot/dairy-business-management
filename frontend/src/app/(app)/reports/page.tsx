@@ -1,14 +1,14 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { ArrowDownLeft, ArrowUpRight, Download, FileSpreadsheet, TrendingUp } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, ChevronRight, Download, FileSpreadsheet, ReceiptText, TrendingUp } from "lucide-react";
 import { downloadReport, useApi } from "@/lib/hooks";
 import { fmtDate, inr } from "@/lib/format";
 import { PageTitle } from "@/components/AppShell";
 import { PeriodPicker, PRESETS, periodText, type Period } from "@/components/PeriodPicker";
 import { Button, Card, cn, Empty, ErrorBox, Spinner } from "@/components/ui";
 
-type BalRow = { customer_id: number; customer: string; phone: string; balance: string | number; last_activity: string };
+type BalRow = { customer_id: number; customer: string; customer_hi?: string; phone: string; balance: string | number; last_activity: string };
 type Summary = {
   date_from: string; date_to: string;
   period: { sales: string; jama: string; bills: number; days: number; selling_days: number; avg_daily_sales: string; best_day: { date: string; sales: string } | null };
@@ -23,7 +23,7 @@ type Report = {
 
 const DETAIL = [
   ["sales", "Daily sales"], ["customer-outstanding", "Baaki list"], ["customer-advance", "Advance list"],
-  ["customer-sales", "Customer-wise"], ["product-sales", "Product-wise"], ["payments", "Jama list"],
+  ["customer-sales", "By customer"], ["product-sales", "By product"], ["payments", "Jama list"],
 ] as const;
 const MONEY_KEYS = new Set(["sales", "collected", "purchases", "payments", "balance", "amount", "avg_rate"]);
 const RIGHT = (k: string) => MONEY_KEYS.has(k) || k === "bills" || k === "quantity";
@@ -41,7 +41,11 @@ export default function ReportsPage() {
 
   return (
     <div className="space-y-5">
-      <PageTitle title="Reports" hi="रिपोर्ट" />
+      <PageTitle title="Reports" />
+      <Link href="/invoices" className="flex items-center justify-between rounded-2xl bg-white px-4 py-3 ring-1 ring-stone-200">
+        <span className="flex items-center gap-3"><ReceiptText className="h-5 w-5 text-brand-700" /> <b>All bills</b></span>
+        <ChevronRight className="h-5 w-5 text-stone-400" />
+      </Link>
       <PeriodPicker value={period} onChange={setPeriod} chips={["today", "week", "m1", "m2", "m3", "custom"]} />
       <ErrorBox message={error} />
       {loading && !s ? <Spinner /> : s && (
@@ -63,16 +67,16 @@ function SalesBlock({ s, period }: { s: Summary; period: Period }) {
   return (
     <section aria-labelledby="sales-h">
       <h2 id="sales-h" className="mb-2 flex items-center gap-2 text-sm font-bold uppercase tracking-wide text-stone-500">
-        <TrendingUp className="h-4 w-4" /> 1 · Sales / बिक्री <span className="font-normal normal-case tracking-normal">({periodText(period)})</span>
+        <TrendingUp className="h-4 w-4" /> 1 · Sales <span className="font-normal normal-case tracking-normal">({periodText(period)})</span>
       </h2>
       <Card className="p-0">
         <div className="p-4">
-          <div className="text-[13px] text-stone-500">Total sales</div>
+          <div className="text-[14px] text-stone-500">Total sales</div>
           <div className="tabular text-4xl font-bold">{inr(p.sales)}</div>
           <div className="tabular mt-3 grid grid-cols-3 gap-2 text-center">
             <Mini label="Bills" value={String(p.bills)} />
-            <Mini label="Avg / day" value={inr(p.avg_daily_sales)} />
-            <Mini label="Jama received" value={inr(p.jama)} />
+            <Mini label="Daily avg" value={inr(p.avg_daily_sales)} />
+            <Mini label="Jama" value={inr(p.jama)} />
           </div>
           {p.best_day && <p className="mt-2 text-[13px] text-stone-500">Best day: <b className="text-stone-700">{fmtDate(p.best_day.date)}</b> ({inr(p.best_day.sales)})</p>}
         </div>
@@ -99,7 +103,7 @@ function SalesBlock({ s, period }: { s: Summary; period: Period }) {
               })}
             </ul>
           )}
-          {days.length < s.daily.length && days.length > 0 && <p className="mt-1 text-[12px] text-stone-400">Days with no bills or Jama are hidden.</p>}
+          {days.length < s.daily.length && days.length > 0 && <p className="mt-1 text-[12px] text-stone-400">Days with no bills or jama are hidden.</p>}
         </div>
       </Card>
     </section>
@@ -116,20 +120,20 @@ function BalanceBlock({ s, onSeeAll }: { s: Summary; onSeeAll: (kind: string) =>
   return (
     <section aria-labelledby="bal-h">
       <h2 id="bal-h" className="mb-2 text-sm font-bold uppercase tracking-wide text-stone-500">
-        Balances as of today <span className="font-normal normal-case tracking-normal">(not affected by the period)</span>
+        Balances today <span className="font-normal normal-case tracking-normal">(not affected by dates)</span>
       </h2>
       <div className="grid gap-3 sm:grid-cols-2">
-        <BalanceCard tone="red" icon={<ArrowDownLeft className="h-5 w-5" />} n="2" title="To receive from customers" hi="लेना है (बाकी)"
-          amount={b.receivable} count={b.receivable_customers} rows={s.top_pending} empty="Nobody owes you money 🎉"
-          help="Customers have taken goods but not paid yet." onSeeAll={() => onSeeAll("customer-outstanding")} />
-        <BalanceCard tone="blue" icon={<ArrowUpRight className="h-5 w-5" />} n="3" title="Advance we hold for customers" hi="एडवांस (हमें देना है)"
-          amount={b.advance} count={b.advance_customers} rows={s.advances} empty="No customer has paid in advance"
-          help="Customers paid more than their bills. Adjusted in their next bills." onSeeAll={() => onSeeAll("customer-advance")} />
+        <BalanceCard tone="red" icon={<ArrowDownLeft className="h-5 w-5" />} n="2" title="Baaki" hi="To receive from customers"
+          amount={b.receivable} count={b.receivable_customers} rows={s.top_pending} empty="No baaki 🎉"
+          help="Bought but not paid yet." onSeeAll={() => onSeeAll("customer-outstanding")} />
+        <BalanceCard tone="blue" icon={<ArrowUpRight className="h-5 w-5" />} n="3" title="Advance" hi="Held for customers"
+          amount={b.advance} count={b.advance_customers} rows={s.advances} empty="No advances"
+          help="Paid extra; adjusted in the next bill." onSeeAll={() => onSeeAll("customer-advance")} />
       </div>
       <p className="tabular mt-2 px-1 text-[14px] text-stone-600">
         {Number(b.net) >= 0
           ? <>Net to receive (baaki − advance): <b className="text-stone-900">{inr(b.net)}</b></>
-          : <>Net: you hold <b className="text-stone-900">{inr(String(-Number(b.net)))}</b> more in advance than customers owe you.</>}
+          : <>Advances exceed baaki by <b className="text-stone-900">{inr(String(-Number(b.net)))}</b>.</>}
       </p>
     </section>
   );
@@ -151,7 +155,7 @@ function BalanceCard({ tone, icon, n, title, hi, amount, count, rows, empty, hel
         </div>
         <div className="mt-0.5 pl-10 text-[13px] text-stone-500">{hi}</div>
         <div className={cn("tabular mt-2 text-3xl font-bold", t.ink)}>{inr(amount)}</div>
-        <div className="text-[13px] text-stone-600">{count} customer{count === 1 ? "" : "s"} · {help}</div>
+        <div className="text-[13px] text-stone-600">{count} customers · {help}</div>
       </div>
       {rows.length === 0 ? <p className="p-4 text-center text-[15px] text-stone-500">{empty}</p> : (
         <ul className="divide-y divide-stone-100">
@@ -185,14 +189,14 @@ function DetailBlock({ kind, setKind, qs }: { kind: string; setKind: (k: string)
 
   return (
     <section id="detail" className="scroll-mt-16">
-      <h2 className="mb-2 text-sm font-bold uppercase tracking-wide text-stone-500">Detailed reports & export</h2>
+      <h2 className="mb-2 text-sm font-bold uppercase tracking-wide text-stone-500">Detailed reports & Excel</h2>
       <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-2">
         {DETAIL.map(([k, l]) => (
           <button key={k} onClick={() => setKind(k)}
             className={cn("shrink-0 rounded-lg px-3 py-2 text-[14px] font-semibold", kind === k ? "bg-brand-700 text-white" : "bg-white text-stone-600 ring-1 ring-stone-200")}>{l}</button>
         ))}
       </div>
-      {balanceOnly && <p className="mb-2 text-[13px] text-stone-500">Shows balances as of today (period does not apply).</p>}
+      {balanceOnly && <p className="mb-2 text-[13px] text-stone-500">Shows balances as of today (not affected by dates).</p>}
       <div className="mb-2 grid grid-cols-2 gap-2">
         <Button variant="outline" size="sm" onClick={() => exportAs("xlsx")}><FileSpreadsheet className="h-4 w-4" /> Excel</Button>
         <Button variant="outline" size="sm" onClick={() => exportAs("csv")}><Download className="h-4 w-4" /> CSV</Button>

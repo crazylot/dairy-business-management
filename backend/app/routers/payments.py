@@ -14,7 +14,8 @@ router = APIRouter(prefix="/api/payments", tags=["payments"])
 
 
 def out(db: Session, p: Payment, with_balance: bool = False) -> PaymentOut:
-    o = PaymentOut(id=p.id, customer_id=p.customer_id, customer_name=p.customer.name, invoice_id=p.invoice_id,
+    o = PaymentOut(id=p.id, customer_id=p.customer_id, customer_name=p.customer.name,
+                   customer_name_hi=p.customer.name_hi, invoice_id=p.invoice_id,
                    payment_date=p.payment_date, amount=p.amount, mode=p.mode, note=p.note, status=p.status,
                    void_reason=p.void_reason, created_at=p.created_at)
     if with_balance:

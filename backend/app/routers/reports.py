@@ -37,7 +37,7 @@ def dashboard(db: Session = Depends(get_db), _: User = Depends(get_current_user)
     advance = sum((-v["balance"] for v in totals.values() if v["balance"] < 0), ZERO)
 
     from ..models import Customer  # local import to keep module light
-    names = {c.id: (c.name, c.phone) for c in db.execute(select(Customer)).scalars()}
+    names = {c.id: (c.name, c.phone, c.name_hi) for c in db.execute(select(Customer)).scalars()}
     pending = sorted(((cid, v) for cid, v in totals.items() if v["balance"] > 0), key=lambda x: x[1]["balance"],
                      reverse=True)[:10]
     recent = db.execute(select(Invoice).options(selectinload(Invoice.items), selectinload(Invoice.customer))
@@ -46,7 +46,8 @@ def dashboard(db: Session = Depends(get_db), _: User = Depends(get_current_user)
         "date": t, "today_sales": today_sales, "today_invoices": today_count, "today_payments": paid_between(t, t),
         "month_sales": month_sales, "month_invoices": month_count, "month_payments": paid_between(month_start, t),
         "total_outstanding": outstanding, "total_advance": advance,
-        "pending_customers": [{"id": cid, "name": names[cid][0], "phone": names[cid][1], "balance": v["balance"],
+        "pending_customers": [{"id": cid, "name": names[cid][0], "name_hi": names[cid][2],
+                               "phone": names[cid][1], "balance": v["balance"],
                                "last_activity": v["last_activity"]} for cid, v in pending],
         "recent_invoices": [summary(i) for i in recent],
     }

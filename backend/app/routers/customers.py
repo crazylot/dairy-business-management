@@ -31,7 +31,8 @@ def list_customers(q: str | None = None, include_inactive: bool = False, pending
         query = query.where(Customer.is_active.is_(True))
     if q:
         like = f"%{q.strip().lower()}%"
-        query = query.where(or_(func.lower(Customer.name).like(like), Customer.phone.like(like)))
+        query = query.where(or_(func.lower(Customer.name).like(like), Customer.phone.like(like),
+                                Customer.name_hi.like(f"%{q.strip()}%")))
     customers = db.execute(query).scalars().all()
     totals = ledger.customer_totals(db, [c.id for c in customers]) if customers else {}
     out = [to_out(c, totals.get(c.id)) for c in customers]

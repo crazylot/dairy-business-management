@@ -19,7 +19,7 @@ def invoice_out(db: Session, inv: Invoice) -> InvoiceOut:
     bs = billing.get_business(db)
     return InvoiceOut(
         id=inv.id, invoice_number=inv.invoice_number, customer_id=inv.customer_id, customer_name=inv.customer.name,
-        customer_phone=inv.customer.phone, invoice_date=inv.invoice_date, status=inv.status, subtotal=inv.subtotal,
+        customer_name_hi=inv.customer.name_hi, customer_phone=inv.customer.phone, invoice_date=inv.invoice_date, status=inv.status, subtotal=inv.subtotal,
         previous_balance=inv.previous_balance, payment_received=inv.payment_received,
         balance_after=inv.balance_after, notes=inv.notes, cancel_reason=inv.cancel_reason, created_at=inv.created_at,
         items=inv.items, current_balance=ledger.customer_balance(db, inv.customer_id),
@@ -29,7 +29,7 @@ def invoice_out(db: Session, inv: Invoice) -> InvoiceOut:
 def summary(inv: Invoice) -> InvoiceSummary:
     return InvoiceSummary(
         id=inv.id, invoice_number=inv.invoice_number, customer_id=inv.customer_id, customer_name=inv.customer.name,
-        invoice_date=inv.invoice_date, status=inv.status, subtotal=inv.subtotal,
+        customer_name_hi=inv.customer.name_hi, invoice_date=inv.invoice_date, status=inv.status, subtotal=inv.subtotal,
         payment_received=inv.payment_received,
         items_summary=", ".join(f"{i.name_en} {format_qty(i.quantity)}{i.unit}" for i in inv.items))
 
@@ -71,7 +71,7 @@ def list_invoices(customer_id: int | None = None, date_from: dt.date | None = No
     if date_to:
         query = query.where(Invoice.invoice_date <= date_to)
     if q:
-        query = query.join(Customer).where(Customer.name.ilike(f"%{q}%") | Invoice.invoice_number.ilike(f"%{q}%"))
+        query = query.join(Customer).where(Customer.name.ilike(f"%{q}%") | Customer.name_hi.like(f"%{q}%") | Invoice.invoice_number.ilike(f"%{q}%"))
     return [summary(i) for i in db.execute(query).scalars()]
 
 

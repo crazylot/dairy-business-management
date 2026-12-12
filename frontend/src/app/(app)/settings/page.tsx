@@ -2,11 +2,11 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { LogOut, Pencil, Plus } from "lucide-react";
-import { api, clearSession, getUser, type Product, UNITS, type User } from "@/lib/api";
+import { api, clearSession, getUser, type Product, UNIT_NAMES, UNITS, type User } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
 import { inr, unitLabel } from "@/lib/format";
 import { PageTitle } from "@/components/AppShell";
-import { Badge, Button, Card, ErrorBox, Field, Input, Select, Sheet, Spinner, Textarea } from "@/components/ui";
+import { Badge, Button, Card, ErrorBox, Field, Input, Select, Sheet, Spinner } from "@/components/ui";
 
 type Biz = { business_name: string; business_name_hi: string | null; address: string | null; phone: string | null; email: string | null; invoice_prefix: string; invoice_footer: string | null; has_logo: boolean };
 
@@ -17,7 +17,7 @@ export default function SettingsPage() {
   const owner = me?.role === "owner";
   return (
     <div className="space-y-6">
-      <PageTitle title="Settings" hi="सेटिंग" />
+      <PageTitle title="Settings" />
       <ProductsSection />
       {owner && <BusinessSection />}
       <PasswordSection />
@@ -34,17 +34,17 @@ function ProductsSection() {
   const [editing, setEditing] = useState<Product | "new" | null>(null);
   return (
     <section>
-      <div className="mb-2 flex items-center justify-between">
-        <h2 className="text-lg font-bold">Products & rates / सामान और भाव</h2>
-        <Button size="sm" onClick={() => setEditing("new")}><Plus className="h-4 w-4" /> Add</Button>
+      <div className="mb-2 flex items-start justify-between gap-3">
+        <div><h2 className="text-lg font-bold">Products & rates</h2>
+          <p className="text-[14px] text-stone-500">These appear on New Bill. Tap one to change its rate.</p></div>
+        <Button size="sm" className="shrink-0" onClick={() => setEditing("new")}><Plus className="h-4 w-4" /> Add</Button>
       </div>
       {loading && !data ? <Spinner /> : (
         <Card className="divide-y divide-stone-100 p-0">
           {data?.map((p) => (
             <button key={p.id} onClick={() => setEditing(p)} className="flex w-full items-center justify-between px-4 py-3 text-left active:bg-stone-50">
               <div>
-                <div className="font-semibold">{p.name_en} {p.name_hi && <span className="font-normal text-stone-500">/ {p.name_hi}</span>} {!p.is_active && <Badge tone="red">Off</Badge>}</div>
-                <div className="truncate text-sm text-stone-500">{p.aliases.join(", ")}</div>
+                <div className="font-semibold">{p.name_en} {!p.is_active && <Badge tone="red">Off</Badge>}</div>
               </div>
               <div className="flex items-center gap-2"><span className="tabular font-bold">{inr(p.default_rate)}/{unitLabel(p.unit)}</span><Pencil className="h-4 w-4 text-stone-400" /></div>
             </button>
@@ -78,22 +78,19 @@ function ProductSheet({ product, onClose, onSaved }: { product: Product | "new" 
     } catch (err) { setError((err as Error).message); } finally { setSaving(false); }
   }
   return (
-    <Sheet open={!!product} onClose={onClose} title={p ? `Edit ${p.name_en}` : "New product / नया सामान"}>
+    <Sheet open={!!product} onClose={onClose} title={p ? `Edit — ${p.name_en}` : "New product"}>
       <form onSubmit={save} className="space-y-3">
         <div className="grid grid-cols-2 gap-2">
-          <Field label="Name (English) *"><Input value={f.name_en} onChange={(e) => setF({ ...f, name_en: e.target.value })} required /></Field>
-          <Field label="नाम (हिंदी)"><Input value={f.name_hi} onChange={(e) => setF({ ...f, name_hi: e.target.value })} /></Field>
+          <Field label="Name (English) *"><Input value={f.name_en} onChange={(e) => setF({ ...f, name_en: e.target.value })} required placeholder="Paneer" /></Field>
+          <Field label="Name in Hindi (printed on bill)"><Input lang="hi" value={f.name_hi} onChange={(e) => setF({ ...f, name_hi: e.target.value })} placeholder="पनीर" /></Field>
         </div>
-        <Field label="Other names (comma separated)" hint="Words you may type for this item, e.g. mawa, khoya, खोया">
-          <Textarea rows={2} value={f.aliases} onChange={(e) => setF({ ...f, aliases: e.target.value })} />
-        </Field>
         <div className="grid grid-cols-2 gap-2">
           <Field label="Rate ₹ *"><Input inputMode="decimal" value={f.default_rate} onChange={(e) => setF({ ...f, default_rate: e.target.value.replace(/[^\d.]/g, "") })} required /></Field>
           <Field label="Per unit">
-            <Select value={f.unit} onChange={(e) => setF({ ...f, unit: e.target.value })}>{UNITS.map((u) => <option key={u} value={u}>{u}</option>)}</Select>
+            <Select value={f.unit} onChange={(e) => setF({ ...f, unit: e.target.value })}>{UNITS.map((u) => <option key={u} value={u}>{UNIT_NAMES[u] ?? u}</option>)}</Select>
           </Field>
         </div>
-        <label className="flex items-center gap-3"><input type="checkbox" className="h-5 w-5 accent-brand-700" checked={f.is_active} onChange={(e) => setF({ ...f, is_active: e.target.checked })} /> Active (show in billing)</label>
+        <label className="flex items-center gap-3"><input type="checkbox" className="h-5 w-5 accent-brand-700" checked={f.is_active} onChange={(e) => setF({ ...f, is_active: e.target.checked })} /> Active — show on New Bill</label>
         <ErrorBox message={error} />
         <div className="flex gap-2"><Button type="button" variant="outline" className="flex-1" onClick={onClose}>Cancel</Button><Button type="submit" className="flex-1" loading={saving}>Save</Button></div>
       </form>
@@ -121,23 +118,23 @@ function BusinessSection() {
   }
   return (
     <section>
-      <h2 className="mb-2 text-lg font-bold">Business details (on bill) / दुकान की जानकारी</h2>
+      <h2 className="mb-2 text-lg font-bold">Business details (printed on bill)</h2>
       <Card>
         <form onSubmit={save} className="space-y-3">
           <Field label="Business name *"><Input value={f.business_name} onChange={(e) => set("business_name", e.target.value)} required /></Field>
-          <Field label="नाम (हिंदी)"><Input value={f.business_name_hi ?? ""} onChange={(e) => set("business_name_hi", e.target.value)} /></Field>
-          <Field label="Address / पता"><Input value={f.address ?? ""} onChange={(e) => set("address", e.target.value)} /></Field>
+          <Field label="Business name (Hindi)"><Input lang="hi" value={f.business_name_hi ?? ""} onChange={(e) => set("business_name_hi", e.target.value)} /></Field>
+          <Field label="Address"><Input value={f.address ?? ""} onChange={(e) => set("address", e.target.value)} /></Field>
           <div className="grid grid-cols-2 gap-2">
             <Field label="Phone"><Input type="tel" value={f.phone ?? ""} onChange={(e) => set("phone", e.target.value)} /></Field>
-            <Field label="Bill no. prefix"><Input value={f.invoice_prefix} onChange={(e) => set("invoice_prefix", e.target.value.replace(/[^A-Za-z0-9-]/g, ""))} /></Field>
+            <Field label="Invoice prefix"><Input value={f.invoice_prefix} onChange={(e) => set("invoice_prefix", e.target.value.replace(/[^A-Za-z0-9-]/g, ""))} /></Field>
           </div>
           <Field label="Bill footer"><Input value={f.invoice_footer ?? ""} onChange={(e) => set("invoice_footer", e.target.value)} /></Field>
-          <Field label="Logo (PNG/JPG, under 1 MB)" hint={f.has_logo ? "Logo is set. Upload again to replace." : "Optional"}>
+          <Field label="Logo (PNG/JPG, up to 1 MB)" hint={f.has_logo ? "Logo set. Choose again to replace." : "Optional"}>
             <input type="file" accept="image/png,image/jpeg" onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} className="block w-full text-[15px]" />
           </Field>
           <ErrorBox message={error} />
           {msg && <p className="font-semibold text-brand-700">{msg}</p>}
-          <Button type="submit" className="w-full" loading={saving}>Save details</Button>
+          <Button type="submit" className="w-full" loading={saving}>Save</Button>
         </form>
       </Card>
     </section>

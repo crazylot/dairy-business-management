@@ -1,136 +1,125 @@
 "use client";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, CheckCircle2, Plus, Trash2, Wand2 } from "lucide-react";
-import { api, newKey, type Customer, type Invoice, type Product, UNITS } from "@/lib/api";
-import { inr, lineAmountPaise, paiseToString, toPaise, todayISO, unitLabel } from "@/lib/format";
+import { BookOpen, CheckCircle2, ChevronDown, Plus, Trash2 } from "lucide-react";
+import { api, newKey, type Customer, type Invoice, type Product, UNIT_SHORT, UNITS } from "@/lib/api";
+import { customerName, inr, lineAmountPaise, paiseToString, qtyStr, toPaise, todayISO, unitLabel } from "@/lib/format";
 import { useApi } from "@/lib/hooks";
 import { ShareButtons } from "@/components/ShareButtons";
 import { CustomerPicker, type PickedCustomer } from "@/components/CustomerPicker";
-import { Badge, Button, Card, cn, ErrorBox, Field, Input, Select, Sheet, Textarea } from "@/components/ui";
-import { PageTitle } from "@/components/AppShell";
+import { NameBlock, PageTitle } from "@/components/AppShell";
+import { Badge, Button, Card, cn, ErrorBox, Input, Label, Select, Sheet, Spinner } from "@/components/ui";
 
-type Line = {
-  key: string; product_id: number | null; name_en: string; name_hi: string | null;
-  quantity: string; unit: string; rate: string; rate_source: string; warnings: string[];
-};
-type ParseOut = {
-  customer_text: string | null; customer: PickedCustomer | null; customer_suggestions: PickedCustomer[];
-  items: { product_id: number | null; name_en: string; name_hi: string | null; quantity: string | null; unit: string; rate: string | null; rate_source: string; warnings: string[] }[];
-  payment_amount: string; payment_mode: string; unparsed: string[]; warnings: string[];
-};
+type RateSource = "default" | "customer" | "edited";
+type Line = { key: string; product_id: number | null; quantity: string; unit: string; rate: string; source: RateSource };
+type RateRow = { product_id: number; default_rate: string; customer_rate: string | null };
 
-const EXAMPLE = "XYZ\nMava 20kg 250 rate\nPaneer 10kg 100 rate\nDahi 30kg 100 rate\nGhee 5kg 800 rate\n9000 Jama";
-const clean = (s: string) => s.replace(/[^\d.]/g, "");
-/** "20.000" -> "20", "250.50" -> "250.5" for easy editing */
+const clean = (s: string) => {
+  const t = s.replace(/[^\d.]/g, "");
+  const i = t.indexOf(".");
+  return i === -1 ? t : t.slice(0, i + 1) + t.slice(i + 1).replace(/\./g, "");
+};
+/** "250.00" -> "250", "250.50" -> "250.5" for easy editing */
 const tidy = (s: string) => (s.includes(".") ? s.replace(/\.?0+$/, "") : s);
+const blankLine = (): Line => ({ key: newKey(), product_id: null, quantity: "", unit: "kg", rate: "", source: "default" });
+const MODES = [["cash", "Cash"], ["upi", "UPI"], ["bank", "Bank"], ["cheque", "Cheque"]] as const;
 
 export default function NewBillPage() {
-  const [step, setStep] = useState<"type" | "confirm" | "done">("type");
-  const [text, setText] = useState("");
-  const [parsing, setParsing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { data: products, error: prodError } = useApi<Product[]>("/api/products");
 
-  // confirm-screen state
   const [customer, setCustomer] = useState<PickedCustomer | null>(null);
-  const [suggestions, setSuggestions] = useState<PickedCustomer[]>([]);
-  const [customerText, setCustomerText] = useState("");
-  const [prevBalance, setPrevBalance] = useState<string>("0");
-  const [lines, setLines] = useState<Line[]>([]);
+  const [prevBalance, setPrevBalance] = useState("0");
+  const [custRates, setCustRates] = useState<Map<number, string>>(new Map());
+  const [lines, setLines] = useState<Line[]>([blankLine()]);
   const [payment, setPayment] = useState("");
   const [mode, setMode] = useState("cash");
   const [date, setDate] = useState(todayISO());
   const [notes, setNotes] = useState("");
-  const [remember, setRemember] = useState(true);
-  const [warnings, setWarnings] = useState<string[]>([]);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [remember, setRemember] = useState(false);
   const [idemKey, setIdemKey] = useState(newKey());
+
+  const [review, setReview] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [dupWarn, setDupWarn] = useState<string | null>(null);
   const [saved, setSaved] = useState<Invoice | null>(null);
+  const [tried, setTried] = useState(false);
 
-  const { data: products } = useApi<Product[]>("/api/products");
+  const byId = useMemo(() => new Map((products ?? []).map((p) => [p.id, p])), [products]);
 
-  // keep previous balance & customer-specific rates in sync with the chosen customer
-  const applyCustomer = useCallback(async (c: PickedCustomer | null) => {
+  /** Rate priority: customer's special rate > product default rate. */
+  const rateFor = useCallback((pid: number, rates: Map<number, string>) => {
+    const r = rates.get(pid) ?? byId.get(pid)?.default_rate ?? "";
+    return { rate: tidy(r), source: (rates.has(pid) ? "customer" : "default") as RateSource };
+  }, [byId]);
+
+  const chooseCustomer = useCallback(async (c: PickedCustomer | null) => {
     setCustomer(c);
-    if (!c) { setPrevBalance("0"); return; }
+    setError(null);
+    if (!c) { setPrevBalance("0"); setCustRates(new Map()); return; }
     try {
       const [full, rates] = await Promise.all([
         api.get<Customer>(`/api/customers/${c.id}`),
-        api.get<{ product_id: number; default_rate: string; customer_rate: string | null }[]>(`/api/customers/${c.id}/rates`),
+        api.get<RateRow[]>(`/api/customers/${c.id}/rates`),
       ]);
+      setCustomer({ id: full.id, name: full.name, name_hi: full.name_hi, phone: full.phone, balance: full.balance });
       setPrevBalance(full.balance);
-      const map = new Map(rates.map((r) => [r.product_id, r]));
-      setLines((ls) => ls.map((l) => {
-        if (l.product_id == null || l.rate_source === "typed" || l.rate_source === "edited") return l;
-        const r = map.get(l.product_id);
-        if (!r) return l;
-        return r.customer_rate ? { ...l, rate: tidy(r.customer_rate), rate_source: "customer" } : { ...l, rate: tidy(r.default_rate), rate_source: "default" };
-      }));
-    } catch { /* balance shown as 0; server recomputes anyway */ }
-  }, []);
-
-  async function readBill() {
-    setParsing(true);
-    setError(null);
-    try {
-      const r = await api.post<ParseOut>("/api/billing/parse", { text });
-      setLines(r.items.map((i) => ({
-        key: newKey(), product_id: i.product_id, name_en: i.name_en, name_hi: i.name_hi, quantity: i.quantity ? tidy(i.quantity) : "",
-        unit: i.unit, rate: i.rate ? tidy(i.rate) : "", rate_source: i.rate_source, warnings: i.warnings,
-      })));
-      setPayment(Number(r.payment_amount) > 0 ? r.payment_amount : "");
-      setMode(r.payment_mode || "cash");
-      setWarnings(r.warnings);
-      setCustomerText(r.customer_text ?? "");
-      setSuggestions(r.customer ? [] : r.customer_suggestions);
-      setIdemKey(newKey());
-      await applyCustomer(r.customer);
-      setStep("confirm");
+      const map = new Map(rates.filter((r) => r.customer_rate !== null).map((r) => [r.product_id, r.customer_rate as string]));
+      setCustRates(map);
+      // re-price rows the user has not typed a rate into
+      setLines((ls) => ls.map((l) => (l.product_id == null || l.source === "edited" ? l : { ...l, ...rateFor(l.product_id, map) })));
     } catch (e) {
       setError((e as Error).message);
-    } finally {
-      setParsing(false);
     }
-  }
+  }, [rateFor]);
 
-  function manual() {
-    setLines([]); setPayment(""); setWarnings([]); setCustomerText(""); setSuggestions([]);
-    applyCustomer(null); setIdemKey(newKey()); setStep("confirm");
-  }
-
-  const subtotal = useMemo(() => lines.reduce((s, l) => s + lineAmountPaise(l.quantity, l.rate), 0n), [lines]);
-  const prev = toPaise(prevBalance);
-  const pay = toPaise(payment);
-  const finalBal = prev + subtotal - pay;
-
-  // once a customer is picked, "customer not found" hints are no longer relevant
-  const shownWarnings = customer ? warnings.filter((w) => !w.toLowerCase().includes("customer")) : warnings;
-  const problems: string[] = [];
-  if (!customer) problems.push("Select the customer");
-  if (lines.length === 0 && pay === 0n) problems.push("Add at least one item");
-  lines.forEach((l, i) => {
-    if (!l.name_en.trim()) problems.push(`Line ${i + 1}: product missing`);
-    if (!(Number(l.quantity) > 0)) problems.push(`Line ${i + 1}: quantity missing`);
-    if (l.rate === "") problems.push(`Line ${i + 1}: rate missing`);
-  });
+  // "New Bill" from a customer's page arrives as /bill/new?customer=ID
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("customer");
+    if (id && products) chooseCustomer({ id: Number(id), name: "", phone: null });
+  }, [products, chooseCustomer]);
 
   function update(key: string, patch: Partial<Line>) {
-    setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch, warnings: [] } : l)));
+    setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
   }
-
   function pickProduct(key: string, pid: string) {
-    const p = products?.find((x) => String(x.id) === pid);
+    const p = byId.get(Number(pid));
     if (!p) return;
-    update(key, { product_id: p.id, name_en: p.name_en, name_hi: p.name_hi, unit: p.unit, rate: tidy(p.default_rate), rate_source: "default" });
-    if (customer) applyCustomer(customer); // re-apply customer rate for the new product
+    update(key, { product_id: p.id, unit: p.unit, ...rateFor(p.id, custRates) });
+    setTimeout(() => document.getElementById(`qty-${key}`)?.focus(), 0);
+  }
+  function addLine() {
+    setLines((ls) => [...ls, blankLine()]);
+  }
+  function removeLine(key: string) {
+    setLines((ls) => (ls.length === 1 ? [blankLine()] : ls.filter((l) => l.key !== key)));
   }
 
-  function addLine() {
-    const p = products?.[0];
-    setLines((ls) => [...ls, { key: newKey(), product_id: p?.id ?? null, name_en: p?.name_en ?? "", name_hi: p?.name_hi ?? null,
-      quantity: "", unit: p?.unit ?? "kg", rate: p ? tidy(p.default_rate) : "", rate_source: "default", warnings: [] }]);
-    if (customer) applyCustomer(customer);
+  // ---------------------------------------------------------------- totals (exact paise math)
+  const isBlank = (l: Line) => l.product_id == null && !l.quantity;
+  const filled = lines.filter((l) => !isBlank(l));
+  const subtotal = filled.reduce((s, l) => s + lineAmountPaise(l.quantity, l.rate), 0n);
+  const prev = toPaise(prevBalance);
+  const payable = prev + subtotal;
+  const pay = toPaise(payment);
+  const remaining = payable - pay;
+  const hasOverride = filled.some((l) => l.source === "edited");
+
+  const problems: string[] = [];
+  if (!customer) problems.push("Select a customer first");
+  if (filled.length === 0) problems.push("Add at least one product");
+  filled.forEach((l, i) => {
+    if (l.product_id == null) problems.push(`Line ${i + 1}: choose a product`);
+    else if (!(Number(l.quantity) > 0)) problems.push(`Line ${i + 1}: enter quantity`);
+    else if (l.rate === "") problems.push(`Line ${i + 1}: enter rate`);
+  });
+
+  function openReview() {
+    setTried(true);
+    if (problems.length) return;
+    setError(null);
+    setReview(true);
   }
 
   async function save(force = false) {
@@ -138,24 +127,22 @@ export default function NewBillPage() {
     setSaving(true);
     setError(null);
     try {
-      if (!force && lines.length) {
+      if (!force) {
         const d = await api.post<{ duplicate: boolean; invoice_number: string | null }>("/api/billing/duplicate-check",
           { customer_id: customer.id, subtotal: paiseToString(subtotal) });
         if (d.duplicate) { setDupWarn(d.invoice_number); setSaving(false); return; }
       }
-      if (lines.length === 0) {
-        // payment only -> record Jama instead of an empty bill
-        await api.post("/api/payments", { idempotency_key: idemKey, customer_id: customer.id, amount: paiseToString(pay), payment_date: date, mode });
-        window.location.href = `/customers/${customer.id}`;
-        return;
-      }
       const inv = await api.post<Invoice>("/api/invoices", {
-        idempotency_key: idemKey, customer_id: customer.id, invoice_date: date, payment_amount: paiseToString(pay), payment_mode: mode,
-        notes: notes || null, raw_input: text || null, remember_rates: remember,
-        items: lines.map((l) => ({ product_id: l.product_id, name_en: l.name_en, name_hi: l.name_hi, quantity: l.quantity, unit: l.unit, rate: l.rate })),
+        idempotency_key: idemKey, customer_id: customer.id, invoice_date: date, payment_amount: paiseToString(pay > 0n ? pay : 0n),
+        payment_mode: mode, notes: notes.trim() || null, remember_rates: remember,
+        items: filled.map((l) => {
+          const p = byId.get(l.product_id!)!;
+          return { product_id: p.id, name_en: p.name_en, name_hi: p.name_hi, quantity: l.quantity, unit: l.unit, rate: l.rate };
+        }),
       });
       setSaved(inv);
-      setStep("done");
+      setReview(false);
+      setDupWarn(null);
       window.scrollTo(0, 0);
     } catch (e) {
       setError((e as Error).message);
@@ -165,173 +152,266 @@ export default function NewBillPage() {
   }
 
   function reset() {
-    setText(""); setSaved(null); setStep("type"); setCustomer(null); setLines([]); setPayment(""); setNotes(""); setDate(todayISO()); setError(null);
+    setSaved(null); setCustomer(null); setPrevBalance("0"); setCustRates(new Map()); setLines([blankLine()]);
+    setPayment(""); setMode("cash"); setNotes(""); setDate(todayISO()); setRemember(false); setTried(false);
+    setError(null); setIdemKey(newKey());
+    window.history.replaceState(null, "", "/bill/new");
   }
 
-  useEffect(() => { setError(null); }, [step]);
-
-  // ------------------------------------------------------------ step 1: type
-  if (step === "type") {
-    return (
-      <div className="space-y-4">
-        <PageTitle title="New Bill" hi="नया बिल" />
-        <Card className="space-y-3">
-          <Field label="Type the bill in Hindi / English" hint="Customer name on first line, then items. Write “Jama” for payment received.">
-            <Textarea rows={8} value={text} onChange={(e) => setText(e.target.value)} placeholder={EXAMPLE} autoFocus
-              className="font-mono text-[17px] leading-relaxed" />
-          </Field>
-          <ErrorBox message={error} />
-          <Button size="lg" className="w-full" onClick={readBill} disabled={!text.trim()} loading={parsing}>
-            <Wand2 className="h-5 w-5" /> Check Bill / बिल देखें
-          </Button>
-          <div className="flex justify-between">
-            <Button variant="ghost" size="sm" onClick={() => setText(EXAMPLE)}>Show example</Button>
-            <Button variant="ghost" size="sm" onClick={manual}>Enter manually →</Button>
-          </div>
-        </Card>
-        <p className="px-1 text-sm text-stone-500">
-          Examples: <code>Mava 20kg 250 rate</code> · <code>Paneer 10 kilo @320</code> · <code>खोया २० किलो २५०</code> · <code>9000 Jama</code>
-        </p>
-      </div>
-    );
-  }
-
-  // ------------------------------------------------------------ step 3: done
-  if (step === "done" && saved) {
+  // ================================================================ after saving
+  if (saved) {
+    const bal = Number(saved.balance_after);
     return (
       <div className="space-y-4">
         <Card className="text-center">
           <CheckCircle2 className="mx-auto h-16 w-16 text-brand-600" />
-          <h1 className="mt-2 text-2xl font-bold">Bill saved / बिल सेव हो गया</h1>
-          <p className="text-stone-500">{saved.invoice_number} · {saved.customer_name}</p>
+          <h1 className="mt-2 text-2xl font-bold">Bill saved!</h1>
+          <p className="mt-1 text-stone-600">Bill no. <b>{saved.invoice_number}</b> · {customerName(saved.customer_name, saved.customer_name_hi)}</p>
           <div className="tabular mt-4 grid grid-cols-3 gap-2 text-center">
-            <div><div className="text-sm text-stone-500">Bill</div><div className="text-lg font-bold">{inr(saved.subtotal)}</div></div>
-            <div><div className="text-sm text-stone-500">Jama</div><div className="text-lg font-bold text-brand-700">{inr(saved.payment_received)}</div></div>
-            <div><div className="text-sm text-stone-500">{Number(saved.balance_after) < 0 ? "Advance" : "Baaki"}</div>
-              <div className="text-lg font-bold text-red-700">{inr(saved.balance_after.replace("-", ""))}</div></div>
+            <Stat label="Bill" value={inr(saved.subtotal)} />
+            <Stat label="Jama" value={inr(saved.payment_received)} tone="green" />
+            <Stat label={bal < 0 ? "Advance" : "Baaki"} value={inr(Math.abs(bal))} tone={bal > 0 ? "red" : "green"} />
           </div>
         </Card>
         <ShareButtons inv={saved} />
         <div className="grid grid-cols-2 gap-3">
-          <Button variant="outline" onClick={reset}><Plus className="h-5 w-5" /> Next bill</Button>
-          <Link href={`/invoices/${saved.id}`} className="inline-flex h-12 items-center justify-center rounded-xl font-semibold text-brand-800 hover:bg-brand-50">View bill</Link>
+          <Button variant="outline" size="lg" onClick={reset}><Plus className="h-5 w-5" /> Next bill</Button>
+          <Link href={`/customers/${saved.customer_id}`} className="inline-flex h-14 items-center justify-center gap-2 rounded-xl font-semibold text-brand-800 ring-1 ring-stone-200 hover:bg-brand-50">
+            <BookOpen className="h-5 w-5" /> Customer khata
+          </Link>
         </div>
       </div>
     );
   }
 
-  // ------------------------------------------------------------ step 2: confirm
+  // ================================================================ the form
   return (
-    <div className="space-y-4">
-      <PageTitle title="Check & Save" hi="जांचें और सेव करें"
-        action={<Button variant="ghost" size="sm" onClick={() => setStep("type")}>← Edit text</Button>} />
+    <div className="space-y-5">
+      <PageTitle title="New Bill" />
 
-      {shownWarnings.length > 0 && (
-        <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-900">
-          <div className="mb-1 flex items-center gap-2 font-semibold"><AlertTriangle className="h-5 w-5" /> Please check</div>
-          <ul className="list-disc pl-6 text-[15px]">{shownWarnings.map((w) => <li key={w}>{w}</li>)}</ul>
-        </div>
-      )}
+      {/* ---------- Step 1: customer ---------- */}
+      <Step n={1} title="Customer">
+        <CustomerPicker value={customer} onChange={chooseCustomer} showRecent />
+        {customer && customer.balance !== undefined && (
+          <div className={cn("mt-2 flex items-center justify-between rounded-xl px-3 py-2 text-[16px]",
+            prev > 0n ? "bg-red-50 text-red-800" : prev < 0n ? "bg-sky-50 text-sky-900" : "bg-stone-50 text-stone-600")}>
+            <span>{prev > 0n ? "Old baaki" : prev < 0n ? "Advance" : "No old baaki"}</span>
+            {prev !== 0n && <b className="tabular text-lg">{inr(prev < 0n ? -prev : prev)}</b>}
+          </div>
+        )}
+      </Step>
 
-      <Card className="space-y-3">
-        <Field label="Customer / ग्राहक">
-          <CustomerPicker value={customer} onChange={applyCustomer} suggestions={suggestions} initialQuery={customerText} />
-        </Field>
-        <Field label="Date / तारीख"><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} max={todayISO()} /></Field>
-      </Card>
-
-      <div className="space-y-3">
-        {lines.map((l, i) => {
-          const amt = lineAmountPaise(l.quantity, l.rate);
-          return (
-            <Card key={l.key} className={cn("space-y-3", l.warnings.length > 0 && "border-amber-300")}>
-              <div className="flex items-center gap-2">
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand-100 text-sm font-bold text-brand-800">{i + 1}</span>
-                <Select aria-label="Product" value={l.product_id ?? ""} onChange={(e) => pickProduct(l.key, e.target.value)} className="flex-1 font-semibold">
-                  {l.product_id == null && <option value="">{l.name_en || "Select product"}</option>}
-                  {products?.map((p) => <option key={p.id} value={p.id}>{p.name_en}{p.name_hi ? ` / ${p.name_hi}` : ""}</option>)}
-                </Select>
-                <Button variant="ghost" size="icon" aria-label="Remove line" onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))}>
-                  <Trash2 className="h-5 w-5 text-red-600" />
-                </Button>
-              </div>
-              <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-2">
-                <Field label="Qty / मात्रा">
-                  <div className="flex">
-                    <Input inputMode="decimal" value={l.quantity} onChange={(e) => update(l.key, { quantity: clean(e.target.value) })} className="rounded-r-none text-right font-semibold" />
-                    <Select aria-label="Unit" value={l.unit} onChange={(e) => update(l.key, { unit: e.target.value })} className="w-20 rounded-l-none border-l-0 px-1">
-                      {UNITS.map((u) => <option key={u} value={u}>{unitLabel(u)}</option>)}
+      {/* ---------- Step 2: products ---------- */}
+      <Step n={2} title="Products">
+        <ErrorBox message={prodError} />
+        {!products ? <Spinner /> : products.length === 0 ? (
+          <p className="rounded-xl bg-amber-50 p-3 text-amber-900">No products yet. Add them in <Link href="/settings" className="font-semibold underline">Settings</Link> first.</p>
+        ) : (
+          <div className="space-y-3">
+            {lines.map((l, i) => {
+              const amt = lineAmountPaise(l.quantity, l.rate);
+              const p = l.product_id != null ? byId.get(l.product_id) : undefined;
+              const bad = tried && !isBlank(l) && (l.product_id == null || !(Number(l.quantity) > 0) || l.rate === "");
+              return (
+                <div key={l.key} className={cn("rounded-2xl border-2 bg-white p-3", bad ? "border-red-300" : "border-stone-200")}>
+                  <div className="flex items-center gap-2">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-100 font-bold text-brand-800">{i + 1}</span>
+                    <Select aria-label={`Product ${i + 1}`} value={l.product_id ?? ""} onChange={(e) => pickProduct(l.key, e.target.value)}
+                      className={cn("h-12 flex-1 text-[17px] font-semibold", l.product_id == null && "text-stone-400")}>
+                      <option value="" disabled>— Choose product —</option>
+                      {products.map((x) => <option key={x.id} value={x.id} className="text-stone-900">{x.name_en}</option>)}
                     </Select>
+                    <Button variant="ghost" size="icon" aria-label={`Remove line ${i + 1}`} onClick={() => removeLine(l.key)}>
+                      <Trash2 className="h-5 w-5 text-red-600" />
+                    </Button>
                   </div>
-                </Field>
-                <span className="pb-3 text-stone-400">×</span>
-                <Field label="Rate / भाव ₹">
-                  <Input inputMode="decimal" value={l.rate} onChange={(e) => update(l.key, { rate: clean(e.target.value), rate_source: "edited" })} className="text-right font-semibold" />
-                </Field>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-sm text-stone-500">
-                  {l.rate_source === "customer" && <Badge tone="green">Customer rate</Badge>}
-                  {l.rate_source === "default" && <Badge>Default rate</Badge>}
-                  {l.rate_source === "missing" && <Badge tone="red">Rate missing</Badge>}
-                </span>
-                <span className="tabular text-xl font-bold">{inr(amt)}</span>
-              </div>
-              {l.warnings.map((w) => <p key={w} className="text-sm text-amber-800">⚠ {w}</p>)}
-            </Card>
-          );
-        })}
-        <Button variant="outline" className="w-full border-dashed" onClick={addLine}><Plus className="h-5 w-5" /> Add item / सामान जोड़ें</Button>
+                  <div className="mt-3 grid grid-cols-[1fr_6.5rem_1fr] gap-2">
+                    <div>
+                      <Label htmlFor={`qty-${l.key}`}>Qty</Label>
+                      <Input id={`qty-${l.key}`} inputMode="decimal" value={l.quantity} placeholder="0"
+                        onChange={(e) => update(l.key, { quantity: clean(e.target.value) })} className="text-right text-lg font-semibold" />
+                    </div>
+                    <div>
+                      <Label htmlFor={`unit-${l.key}`}>Unit</Label>
+                      <Select id={`unit-${l.key}`} value={l.unit} onChange={(e) => update(l.key, { unit: e.target.value })} className="px-1.5 text-[15px]">
+                        {UNITS.map((u) => <option key={u} value={u}>{UNIT_SHORT[u] ?? u}</option>)}
+                      </Select>
+                    </div>
+                    <div>
+                      <Label htmlFor={`rate-${l.key}`}>Rate ₹</Label>
+                      <Input id={`rate-${l.key}`} inputMode="decimal" value={l.rate} placeholder="0"
+                        onChange={(e) => update(l.key, { rate: clean(e.target.value), source: "edited" })} className="text-right text-lg font-semibold" />
+                    </div>
+                  </div>
+                  <div className="mt-2 flex items-center justify-between gap-2">
+                    <span className="text-[14px] text-stone-500">
+                      {p && l.source === "customer" && <Badge tone="green">Customer rate</Badge>}
+                      {p && l.source === "default" && <Badge>Default rate</Badge>}
+                      {p && l.source === "edited" && <Badge tone="amber">Rate changed</Badge>}
+                      {p && l.quantity && l.rate && <span className="tabular ml-2">{qtyStr(l.quantity)} {unitLabel(l.unit)} × {inr(l.rate)}</span>}
+                    </span>
+                    <span className="text-right">
+                      <span className="block text-[12px] text-stone-500">Amount</span>
+                      <span className="tabular text-xl font-bold">{inr(amt)}</span>
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+            <Button variant="outline" size="lg" className="w-full border-dashed" onClick={addLine}>
+              <Plus className="h-6 w-6" /> Add product
+            </Button>
+            {hasOverride && customer && (
+              <label className="flex items-start gap-3 rounded-xl bg-stone-50 p-3 text-[15px]">
+                <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} className="mt-0.5 h-5 w-5 accent-brand-700" />
+                <span>Remember changed rates for this customer<br />
+                  <span className="text-[13px] text-stone-500">Leave unticked to change the rate for this bill only.</span></span>
+              </label>
+            )}
+          </div>
+        )}
+      </Step>
+
+      {/* ---------- Step 3: summary ---------- */}
+      <Step n={3} title="Summary">
+        <div className="tabular space-y-2 text-[17px]">
+          <Row label="Items total" value={inr(subtotal)} />
+          <Row label={prev < 0n ? "Advance" : "Previous baaki"} value={prev < 0n ? `− ${inr(-prev)}` : inr(prev)} />
+          <div className="flex items-center justify-between border-t-2 border-stone-200 pt-2 text-xl font-bold">
+            <span>Total payable</span><span>{inr(payable < 0n ? 0n : payable)}</span>
+          </div>
+        </div>
+      </Step>
+
+      {/* ---------- Step 4: payment ---------- */}
+      <Step n={4} title="Jama received today">
+        <div className="relative">
+          <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-2xl font-bold text-stone-400">₹</span>
+          <Input aria-label="Jama received" inputMode="decimal" value={payment} placeholder="0"
+            onChange={(e) => setPayment(clean(e.target.value))} className="h-16 pl-10 text-right text-3xl font-bold" />
+        </div>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {payable > 0n && (
+            <button type="button" onClick={() => setPayment(paiseToString(payable).replace(/\.00$/, ""))}
+              className="rounded-full bg-brand-50 px-3 py-1.5 text-[15px] font-semibold text-brand-800 ring-1 ring-brand-200">
+              Full {inr(payable)}
+            </button>
+          )}
+          <button type="button" onClick={() => setPayment("")} className="rounded-full bg-stone-50 px-3 py-1.5 text-[15px] font-semibold text-stone-600 ring-1 ring-stone-200">
+            Nothing (₹0)
+          </button>
+        </div>
+        {pay > 0n && (
+          <div className="mt-3 grid grid-cols-4 gap-2" role="radiogroup" aria-label="Mode">
+            {MODES.map(([k, label]) => (
+              <button key={k} type="button" role="radio" aria-checked={mode === k} onClick={() => setMode(k)}
+                className={cn("rounded-xl py-2 text-center leading-tight ring-1", mode === k ? "bg-brand-700 text-white ring-brand-700" : "bg-white text-stone-700 ring-stone-200")}>
+                <span className="block font-semibold">{label}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        <div className={cn("mt-3 flex items-center justify-between rounded-xl p-3 text-xl font-bold",
+          remaining > 0n ? "bg-red-50 text-red-800" : "bg-brand-50 text-brand-800")}>
+          <span className="text-[17px]">{remaining < 0n ? "Advance" : "Remaining baaki"}</span>
+          <span className="tabular">{inr(remaining < 0n ? -remaining : remaining)}</span>
+        </div>
+
+        <button type="button" onClick={() => setMoreOpen((v) => !v)} className="mt-3 flex items-center gap-1 text-[15px] font-semibold text-stone-600">
+          <ChevronDown className={cn("h-4 w-4 transition", moreOpen && "rotate-180")} /> Date & note
+        </button>
+        {moreOpen && (
+          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            <div><Label htmlFor="bill-date">Date</Label><Input id="bill-date" type="date" value={date} max={todayISO()} onChange={(e) => setDate(e.target.value)} /></div>
+            <div><Label htmlFor="bill-note">Note</Label><Input id="bill-note" value={notes} onChange={(e) => setNotes(e.target.value)} /></div>
+          </div>
+        )}
+      </Step>
+
+      {/* ---------- Step 5: review & save (sticky on phones) ---------- */}
+      <div className="sticky bottom-[5.5rem] z-20 md:bottom-4">
+        <div className="rounded-2xl bg-white/95 p-1.5 shadow-lg ring-1 ring-stone-200 backdrop-blur">
+          {tried && problems.length > 0 && <p className="mb-2 px-2 text-center text-[15px] font-semibold text-red-700">{problems[0]}</p>}
+          <Button size="lg" className="h-14 w-full text-xl" onClick={openReview}>
+            <CheckCircle2 className="h-7 w-7" /> Generate Bill
+          </Button>
+        </div>
       </div>
 
-      <Card className="space-y-3">
-        <div className="grid grid-cols-[1fr_8rem] gap-2">
-          <Field label="Jama received / जमा ₹">
-            <Input inputMode="decimal" value={payment} onChange={(e) => setPayment(clean(e.target.value))} placeholder="0" className="text-right text-lg font-semibold" />
-          </Field>
-          <Field label="Mode">
-            <Select value={mode} onChange={(e) => setMode(e.target.value)}>
-              <option value="cash">Cash</option><option value="upi">UPI</option><option value="bank">Bank</option><option value="cheque">Cheque</option>
-            </Select>
-          </Field>
-        </div>
-        <Field label="Note (optional)"><Input value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
-        <label className="flex items-center gap-3 py-1 text-[15px]">
-          <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} className="h-5 w-5 accent-brand-700" />
-          Remember these rates for this customer
-        </label>
-      </Card>
-
-      <Card className="tabular space-y-1.5 bg-brand-50 text-[17px]">
-        <Row label="Bill total / कुल बिल" value={inr(subtotal)} />
-        <Row label="Previous baaki / पिछला बाकी" value={inr(prev)} />
-        <Row label="Total / कुल देय" value={inr(prev + subtotal)} bold />
-        <Row label="Jama / जमा" value={`- ${inr(pay)}`} />
-        <div className="mt-2 flex items-center justify-between border-t border-brand-200 pt-2 text-xl font-bold">
-          <span>{finalBal < 0n ? "Advance / अग्रिम" : "Baaki / बाकी"}</span>
-          <span className={finalBal > 0n ? "text-red-700" : "text-brand-700"}>{inr(finalBal < 0n ? -finalBal : finalBal)}</span>
-        </div>
-      </Card>
-
-      <ErrorBox message={error} />
-      {problems.length > 0 && <p className="text-center text-[15px] text-red-700">{problems[0]}</p>}
-      <div>
-        <Button size="lg" className="w-full text-lg" disabled={problems.length > 0} loading={saving} onClick={() => save(false)}>
-          <CheckCircle2 className="h-6 w-6" /> {lines.length ? "Save Bill / बिल सेव करें" : "Save Jama / जमा सेव करें"}
-        </Button>
-      </div>
-
-      <Sheet open={!!dupWarn} onClose={() => setDupWarn(null)} title="Same bill already made?">
-        <p className="mb-4 text-stone-700">A bill for <b>{customer?.name}</b> with the same total {inr(subtotal)} was saved a few minutes ago ({dupWarn}). Save another one?</p>
-        <div className="flex gap-2">
-          <Button variant="outline" className="flex-1" onClick={() => setDupWarn(null)}>No, go back</Button>
-          <Button className="flex-1" onClick={() => { setDupWarn(null); save(true); }}>Yes, save again</Button>
-        </div>
+      {/* Final check before saving */}
+      <Sheet open={review} onClose={() => !saving && setReview(false)} title="Check the bill">
+        {customer && (
+          <div className="space-y-3">
+            <div className="rounded-xl bg-stone-50 p-3">
+              <div className="text-[13px] text-stone-500">Customer</div>
+              <NameBlock name={customer.name} name_hi={customer.name_hi} />
+            </div>
+            <div className="divide-y divide-stone-100 rounded-xl ring-1 ring-stone-200">
+              {filled.map((l) => {
+                const p = byId.get(l.product_id!)!;
+                return (
+                  <div key={l.key} className="flex items-center justify-between gap-2 px-3 py-2">
+                    <div>
+                      <div className="font-semibold">{p.name_en}</div>
+                      <div className="tabular text-[14px] text-stone-500">{qtyStr(l.quantity)} {unitLabel(l.unit)} × {inr(l.rate)}</div>
+                    </div>
+                    <div className="tabular font-bold">{inr(lineAmountPaise(l.quantity, l.rate))}</div>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="tabular space-y-1.5 rounded-xl bg-brand-50 p-3 text-[17px]">
+              <Row label="Items total" value={inr(subtotal)} />
+              <Row label={prev < 0n ? "Advance" : "Previous baaki"} value={prev < 0n ? `− ${inr(-prev)}` : inr(prev)} />
+              <Row label="Total payable" value={inr(payable < 0n ? 0n : payable)} bold />
+              <Row label={`Jama${pay > 0n ? ` (${MODES.find((m) => m[0] === mode)?.[1]})` : ""}`} value={`− ${inr(pay)}`} />
+              <div className="flex justify-between border-t border-brand-200 pt-2 text-xl font-bold">
+                <span>{remaining < 0n ? "Advance" : "Baaki"}</span>
+                <span className={remaining > 0n ? "text-red-700" : "text-brand-700"}>{inr(remaining < 0n ? -remaining : remaining)}</span>
+              </div>
+            </div>
+            {date !== todayISO() && <p className="text-[15px] text-amber-800">Date: <b>{date}</b></p>}
+            {dupWarn && (
+              <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-amber-900">
+                A bill for the same customer and amount ({dupWarn}) was made a few minutes ago. Make it again?
+                <div className="mt-1 text-[13px]">A bill with the same total was saved a few minutes ago.</div>
+              </div>
+            )}
+            <ErrorBox message={error} />
+            <div className="flex gap-2 pt-1">
+              <Button variant="outline" size="lg" className="flex-1" onClick={() => { setReview(false); setDupWarn(null); }} disabled={saving}>← Edit</Button>
+              <Button size="lg" className="flex-[2] text-lg" loading={saving} onClick={() => save(!!dupWarn)}>
+                <CheckCircle2 className="h-6 w-6" /> {dupWarn ? "Yes, make it again" : "Generate Bill"}
+              </Button>
+            </div>
+          </div>
+        )}
       </Sheet>
     </div>
   );
 }
 
+function Step({ n, title, children }: { n: number; title: string; children: React.ReactNode }) {
+  return (
+    <Card className="space-y-3">
+      <h2 className="flex items-center gap-3">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-700 text-lg font-bold text-white">{n}</span>
+        <span className="text-xl font-bold">{title}</span>
+      </h2>
+      {children}
+    </Card>
+  );
+}
+
 function Row({ label, value, bold }: { label: string; value: string; bold?: boolean }) {
-  return <div className={cn("flex justify-between", bold && "font-semibold")}><span className="text-stone-600">{label}</span><span>{value}</span></div>;
+  return <div className={cn("flex justify-between gap-2", bold && "font-bold")}><span className="text-stone-600">{label}</span><span>{value}</span></div>;
+}
+
+function Stat({ label, value, tone }: { label: string; value: string; tone?: "green" | "red" }) {
+  return (
+    <div className="rounded-xl bg-stone-50 py-2">
+      <div className="text-[13px] text-stone-500">{label}</div>
+      <div className={cn("text-lg font-bold", tone === "green" && "text-brand-700", tone === "red" && "text-red-700")}>{value}</div>
+    </div>
+  );
 }

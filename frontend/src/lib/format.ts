@@ -71,6 +71,12 @@ export function todayISO(): string {
   return new Date(d.getTime() - off * 60000).toISOString().slice(0, 10);
 }
 
+/** Customer display name in app text (English). The Hindi name shows in lists and on the PDF. */
+export function customerName(name: string, name_hi?: string | null): string {
+  void name_hi;
+  return name;
+}
+
 export const unitLabel = (u: string) => ({ litre: "L", piece: "pc", packet: "pkt" } as Record<string, string>)[u] ?? u;
 
 export function waLink(phone: string | null | undefined, text: string): string {

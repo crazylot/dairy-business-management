@@ -17,10 +17,10 @@ function monthsBack(n: number) {
 }
 
 export const PRESETS: Record<string, () => Period> = {
-  today: () => ({ key: "today", from: todayISO(), to: todayISO(), label: "Today / आज" }),
+  today: () => ({ key: "today", from: todayISO(), to: todayISO(), label: "Today" }),
   yesterday: () => {
     const y = new Date(); y.setDate(y.getDate() - 1);
-    return { key: "yesterday", from: iso(y), to: iso(y), label: "Yesterday / कल" };
+    return { key: "yesterday", from: iso(y), to: iso(y), label: "Yesterday" };
   },
   week: () => { const d = new Date(); d.setDate(d.getDate() - 6); return { key: "week", from: iso(d), to: todayISO(), label: "Last 7 days" }; },
   m1: () => ({ key: "m1", from: monthsBack(1), to: todayISO(), label: "Last 1 month" }),
@@ -28,7 +28,7 @@ export const PRESETS: Record<string, () => Period> = {
   m3: () => ({ key: "m3", from: monthsBack(3), to: todayISO(), label: "Last 3 months" }),
 };
 
-const CHIPS: [string, string][] = [["today", "Today"], ["yesterday", "Yesterday"], ["week", "7 days"], ["m1", "1 Month"], ["m2", "2 Months"], ["m3", "3 Months"], ["custom", "Custom"]];
+const CHIPS: [string, string][] = [["today", "Today"], ["yesterday", "Yesterday"], ["week", "7 days"], ["m1", "1 month"], ["m2", "2 months"], ["m3", "3 months"], ["custom", "Pick dates"]];
 
 export function periodText(p: Period) {
   return p.from === p.to ? fmtDate(p.from) : `${fmtDate(p.from)} – ${fmtDate(p.to)}`;

@@ -40,28 +40,28 @@ export function PaymentForm({ customer, onSaved, onCancel }: {
   return (
     <form onSubmit={save} className="space-y-3">
       {customer.balance !== undefined && (
-        <p className="text-stone-600">Current {bal >= 0 ? "baaki" : "advance"}: <b className={bal > 0 ? "text-red-700" : "text-brand-700"}>{inr(Math.abs(bal))}</b></p>
+        <p className="text-[17px] text-stone-600">{bal >= 0 ? "Current baaki" : "Advance"}: <b className={bal > 0 ? "text-red-700" : "text-brand-700"}>{inr(Math.abs(bal))}</b></p>
       )}
-      <Field label="Amount received / जमा रकम ₹">
-        <Input inputMode="decimal" className="h-14 text-right text-2xl font-bold" value={amount} autoFocus placeholder="0"
+      <Field label="Amount received ₹">
+        <Input inputMode="decimal" className="h-16 text-right text-3xl font-bold" value={amount} autoFocus placeholder="0"
           onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ""))} required />
       </Field>
       {bal > 0 && (
-        <button type="button" className="text-[15px] font-semibold text-brand-700" onClick={() => setAmount(String(bal))}>Full baaki {inr(bal)}</button>
+        <button type="button" className="rounded-full bg-brand-50 px-3 py-1.5 text-[15px] font-semibold text-brand-800 ring-1 ring-brand-200" onClick={() => setAmount(String(bal))}>Full baaki {inr(bal)}</button>
       )}
       <div className="grid grid-cols-2 gap-2">
         <Field label="Mode">
           <Select value={mode} onChange={(e) => setMode(e.target.value)}>
-            <option value="cash">Cash / नकद</option><option value="upi">UPI</option><option value="bank">Bank</option><option value="cheque">Cheque</option>
+            <option value="cash">Cash</option><option value="upi">UPI</option><option value="bank">Bank</option><option value="cheque">Cheque</option>
           </Select>
         </Field>
-        <Field label="Date / तारीख"><Input type="date" value={date} max={todayISO()} onChange={(e) => setDate(e.target.value)} /></Field>
+        <Field label="Date"><Input type="date" value={date} max={todayISO()} onChange={(e) => setDate(e.target.value)} /></Field>
       </div>
       <Field label="Note (optional)"><Input value={note} onChange={(e) => setNote(e.target.value)} /></Field>
       <ErrorBox message={error} />
       <div className="flex gap-2">
-        {onCancel && <Button type="button" variant="outline" className="flex-1" onClick={onCancel}>Cancel</Button>}
-        <Button type="submit" size="lg" className="flex-1" loading={saving} disabled={!(Number(amount) > 0)}>Save Jama</Button>
+        {onCancel && <Button type="button" variant="outline" size="lg" className="flex-1" onClick={onCancel}>Cancel</Button>}
+        <Button type="submit" size="lg" className="flex-[2] text-lg" loading={saving} disabled={!(Number(amount) > 0)}>Save Jama</Button>
       </div>
     </form>
   );
@@ -71,7 +71,7 @@ export function PaymentSheet({ open, onClose, customer, onSaved }: {
   open: boolean; onClose: () => void; customer: { id: number; name: string; balance?: string }; onSaved: (p: Payment) => void;
 }) {
   return (
-    <Sheet open={open} onClose={onClose} title={`Jama from ${customer.name}`}>
+    <Sheet open={open} onClose={onClose} title={`Jama — ${customer.name}`}>
       <PaymentForm customer={customer} onSaved={onSaved} onCancel={onClose} />
     </Sheet>
   );

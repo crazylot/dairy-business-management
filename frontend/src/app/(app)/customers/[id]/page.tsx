@@ -7,6 +7,7 @@ import { useApi } from "@/lib/hooks";
 import { fmtDate, inr, unitLabel, waLink } from "@/lib/format";
 import { CustomerForm } from "@/components/CustomerPicker";
 import { PaymentSheet } from "@/components/PaymentSheet";
+import { NameBlock } from "@/components/AppShell";
 import { Badge, Button, buttonVariants, Card, cn, Empty, ErrorBox, Field, Input, Sheet, Spinner } from "@/components/ui";
 
 type LedgerOut = { customer: Customer; entries: LedgerRow[] };
@@ -39,32 +40,33 @@ export default function CustomerPage({ params }: { params: Promise<{ id: string 
       <Card>
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <h1 className="truncate text-2xl font-bold">{c.name}</h1>
+            <h1><NameBlock name={c.name} name_hi={c.name_hi} size="lg" /></h1>
             {!c.is_active && <Badge tone="red" className="mt-1">Deactivated</Badge>}
           </div>
-          <Button variant="outline" size="sm" onClick={() => setEditing(true)}><Pencil className="h-4 w-4" /> Edit details</Button>
+          <Button variant="outline" size="sm" onClick={() => setEditing(true)}><Pencil className="h-4 w-4" /> Edit</Button>
         </div>
-        <dl className="mt-3 grid grid-cols-[5.5rem_1fr] gap-x-2 gap-y-1 rounded-xl bg-stone-50 p-3 text-[15px]">
+        <dl className="mt-3 grid grid-cols-[6rem_1fr] gap-x-2 gap-y-1 rounded-xl bg-stone-50 p-3 text-[15px]">
+          <dt className="text-stone-500">Hindi name</dt><dd>{c.name_hi || <button className="font-semibold text-brand-700" onClick={() => setEditing(true)}>+ Add</button>}</dd>
           <dt className="text-stone-500">Phone</dt><dd>{c.phone || <span className="text-stone-400">Not added</span>}</dd>
           <dt className="text-stone-500">Address</dt><dd>{c.address || <span className="text-stone-400">Not added</span>}</dd>
-          <dt className="text-stone-500">Notes</dt><dd>{c.notes || <span className="text-stone-400">—</span>}</dd>
+          <dt className="text-stone-500">Note</dt><dd>{c.notes || <span className="text-stone-400">—</span>}</dd>
         </dl>
         <div className={cn("mt-4 rounded-xl p-4 text-center", bal > 0 ? "bg-red-50" : bal < 0 ? "bg-sky-50" : "bg-brand-50")}>
-          <div className="text-sm font-medium text-stone-600">{bal > 0 ? "Baaki / बाकी" : bal < 0 ? "Advance / अग्रिम" : "All clear / हिसाब साफ़"}</div>
+          <div className="text-sm font-medium text-stone-600">{bal > 0 ? "Baaki (outstanding)" : bal < 0 ? "Advance" : "All clear"}</div>
           <div className={cn("tabular text-4xl font-bold", bal > 0 ? "text-red-700" : bal < 0 ? "text-sky-800" : "text-brand-700")}>{inr(Math.abs(bal))}</div>
           <div className="tabular mt-1 text-sm text-stone-500">Total bills {inr(c.total_purchases)} · Total jama {inr(c.total_payments)}</div>
         </div>
         <div className="mt-3 grid grid-cols-2 gap-2">
-          <Link href="/bill/new" className={buttonVariants()}><Plus className="h-5 w-5" /> New Bill</Link>
-          <Button variant="outline" onClick={() => setPaying(true)}><IndianRupee className="h-5 w-5" /> Add Jama</Button>
+          <Link href={`/bill/new?customer=${c.id}`} className={buttonVariants({ size: "lg" })}><Plus className="h-5 w-5" /> New Bill</Link>
+          <Button variant="outline" size="lg" className="whitespace-nowrap" onClick={() => setPaying(true)}><IndianRupee className="h-5 w-5" /> Jama</Button>
           {c.phone && <a href={`tel:${c.phone}`} className={buttonVariants({ variant: "ghost", size: "sm" })}><Phone className="h-4 w-4" /> Call</a>}
-          {c.phone && bal > 0 && <a href={waLink(c.phone, remind)} target="_blank" rel="noopener" className={buttonVariants({ variant: "ghost", size: "sm" })}><MessageCircle className="h-4 w-4" /> Remind</a>}
+          {c.phone && bal > 0 && <a href={waLink(c.phone, remind)} target="_blank" rel="noopener" className={buttonVariants({ variant: "ghost", size: "sm" })}><MessageCircle className="h-4 w-4" /> Remind baaki</a>}
           <Button variant="ghost" size="sm" onClick={() => setRates(true)}><Tag className="h-4 w-4" /> Special rates</Button>
         </div>
       </Card>
 
       <section>
-        <h2 className="mb-2 font-semibold text-stone-600">Khata / Ledger (hisaab)</h2>
+        <h2 className="mb-2 text-lg font-bold">Khata</h2>
         {data.entries.length === 0 ? <Empty>No entries yet</Empty> : (
           <Card className="divide-y divide-stone-100 p-0">
             {[...data.entries].reverse().map((e) => {
@@ -79,7 +81,7 @@ export default function CustomerPage({ params }: { params: Promise<{ id: string 
                   </div>
                   <div className="shrink-0 text-right">
                     <div className={cn("tabular font-bold", debit ? "text-stone-900" : "text-brand-700")}>{debit ? "+" : "−"}{inr(debit ? e.debit : e.credit)}</div>
-                    <div className="tabular text-[12px] text-stone-500">Bal {inr(e.running_balance)}</div>
+                    <div className="tabular text-[12px] text-stone-500">{Number(e.running_balance) < 0 ? `Advance ${inr(String(-Number(e.running_balance)))}` : `Baaki ${inr(e.running_balance)}`}</div>
                   </div>
                 </div>
               );
@@ -89,7 +91,7 @@ export default function CustomerPage({ params }: { params: Promise<{ id: string 
             })}
           </Card>
         )}
-        <p className="mt-2 px-1 text-sm text-stone-500">Tap a bill to open it. Tap a Jama entry to cancel it if it was entered by mistake.</p>
+        <p className="mt-2 px-1 text-sm text-stone-500">Tap a bill to open it. Tap a jama entered by mistake to cancel it.</p>
       </section>
 
       <CustomerForm open={editing} onClose={() => setEditing(false)} customer={c} onSaved={() => { setEditing(false); reload(); }} />
@@ -125,14 +127,14 @@ function RatesSheet({ open, onClose, customerId }: { open: boolean; onClose: () 
   }
 
   return (
-    <Sheet open={open} onClose={onClose} title="Special rates / ख़ास भाव">
-      <p className="mb-3 text-[15px] text-stone-500">Leave empty to use the normal rate.</p>
+    <Sheet open={open} onClose={onClose} title="Special rates">
+      <p className="mb-3 text-[15px] text-stone-500">Set a special rate for this customer. Leave empty to use the default rate.</p>
       {!rows ? <Spinner /> : (
         <div className="space-y-2">
           {rows.map((r) => (
             <div key={r.product_id} className="grid grid-cols-[1fr_8rem] items-center gap-2">
-              <div><div className="font-semibold">{r.product_name} {r.product_name_hi && <span className="font-normal text-stone-500">/ {r.product_name_hi}</span>}</div>
-                <div className="text-sm text-stone-500">Normal: {inr(r.default_rate)}/{unitLabel(r.unit)}</div></div>
+              <div><div className="font-semibold">{r.product_name_hi ? `${r.product_name_hi} / ${r.product_name}` : r.product_name}</div>
+                <div className="text-sm text-stone-500">Default: {inr(r.default_rate)}/{unitLabel(r.unit)}</div></div>
               <Input inputMode="decimal" className="text-right" placeholder={r.default_rate.replace(".00", "")} value={edit[r.product_id] ?? ""}
                 onChange={(e) => setEdit({ ...edit, [r.product_id]: e.target.value.replace(/[^\d.]/g, "") })} />
             </div>
@@ -161,8 +163,8 @@ function VoidSheet({ row, onClose, onDone }: { row: LedgerRow | null; onClose: (
   }
   return (
     <Sheet open onClose={onClose} title="Cancel this Jama?">
-      <p className="mb-3 text-stone-700">Jama of <b>{inr(row.credit)}</b> on {fmtDate(row.entry_date)} will be cancelled and added back to the baaki. The record is kept for history.</p>
-      <Field label="Reason / कारण"><Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. entered twice" autoFocus /></Field>
+      <p className="mb-3 text-stone-700">The <b>{inr(row.credit)}</b> jama of {fmtDate(row.entry_date)} will be cancelled and added back to baaki. It stays in the history.</p>
+      <Field label="Reason"><Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. entered twice" autoFocus /></Field>
       <div className="mt-3"><ErrorBox message={error} /></div>
       <div className="mt-4 flex gap-2">
         <Button variant="outline" className="flex-1" onClick={onClose}>Keep</Button>

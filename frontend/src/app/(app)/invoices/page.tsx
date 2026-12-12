@@ -13,7 +13,7 @@ export default function InvoicesPage() {
   const { data, error, loading } = useApi<InvoiceSummary[]>(`/api/invoices?limit=100${dq ? `&q=${encodeURIComponent(dq)}` : ""}`);
   return (
     <div className="space-y-4">
-      <PageTitle title="All Bills" hi="सभी बिल" />
+      <PageTitle title="All Bills" />
       <div className="relative">
         <Search className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-stone-400" />
         <Input className="pl-10" placeholder="Search customer or bill no." value={q} onChange={(e) => setQ(e.target.value)} />

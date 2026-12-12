@@ -110,12 +110,18 @@ class ProductOut(ORM):
 # ---------- customers ----------
 class CustomerIn(BaseModel):
     name: str = Field(min_length=1, max_length=150)
+    name_hi: str | None = Field(default=None, max_length=150)
     phone: str | None = Field(default=None, max_length=20)
     address: str | None = None
     notes: str | None = None
     is_active: bool = True
 
-    _s = field_validator("name", "phone", mode="before")(_strip)
+    _s = field_validator("name", "name_hi", "phone", mode="before")(_strip)
+
+    @field_validator("name_hi")
+    @classmethod
+    def _empty_hi(cls, v):
+        return v or None
 
     @field_validator("phone")
     @classmethod
@@ -136,6 +142,7 @@ class CustomerCreate(CustomerIn):
 class CustomerOut(ORM):
     id: int
     name: str
+    name_hi: str | None = None
     phone: str | None
     address: str | None
     notes: str | None
@@ -218,7 +225,8 @@ class InvoiceCreate(BaseModel):
     payment_mode: PaymentMode = "cash"
     notes: str | None = None
     raw_input: str | None = Field(default=None, max_length=5000)
-    remember_rates: bool = True
+    # Off by default: a rate typed on one bill must not silently change the customer's permanent rate.
+    remember_rates: bool = False
 
 
 class InvoiceItemOut(ORM):
@@ -237,6 +245,7 @@ class InvoiceOut(ORM):
     invoice_number: str
     customer_id: int
     customer_name: str
+    customer_name_hi: str | None = None
     customer_phone: str | None
     invoice_date: dt.date
     status: str
@@ -257,6 +266,7 @@ class InvoiceSummary(BaseModel):
     invoice_number: str
     customer_id: int
     customer_name: str
+    customer_name_hi: str | None = None
     invoice_date: dt.date
     status: str
     subtotal: Decimal
@@ -287,6 +297,7 @@ class PaymentOut(ORM):
     id: int
     customer_id: int
     customer_name: str
+    customer_name_hi: str | None = None
     invoice_id: int | None
     payment_date: dt.date
     amount: Decimal

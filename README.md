@@ -1,16 +1,14 @@
 # 🥛 Dairy Bill: Billing & Customer Khata
 
-A mobile-first, installable (PWA) billing app for a small dairy business. Type a bill in Hinglish, check it, save it, and share the PDF on WhatsApp in about 30 seconds.
+A mobile-first, installable (PWA) billing app for a small dairy business — a simple digital billing register in plain English/Hinglish. Pick the customer, choose products from a dropdown, enter quantity, write today's Jama, and share the bilingual PDF on WhatsApp.
 
-```
-XYZ
-Mava 20kg 250 rate
-Paneer 10kg 100 rate
-Dahi 30kg 100 rate
-Ghee 5kg 800 rate
-9000 Jama
-```
-→ Bill ₹13,000 · Jama ₹9,000 · **Baaki ₹4,000** → bilingual PDF → WhatsApp.
+| उत्पाद / Product | Qty | Rate | Amount |
+|---|---:|---:|---:|
+| मावा / Mava | 20 kg | ₹250 | ₹5,000 |
+| पनीर / Paneer | 10 kg | ₹100 | ₹1,000 |
+| दही / Dahi | 30 kg | ₹100 | ₹3,000 |
+
+→ Items ₹9,000 + previous baaki ₹2,000 = ₹11,000 · Jama ₹9,000 · **Baaki ₹2,000** → PDF (customer name printed as "राहुल शर्मा (Rahul Sharma)") → WhatsApp.
 
 ---
 
@@ -33,8 +31,9 @@ Ghee 5kg 800 rate
 | Module | What it does |
 |---|---|
 | **Home** | Today's sales, today's Jama, total baaki, monthly sales, pending customers, recent bills. Big **New Bill** and **Jama** buttons. |
-| **Smart billing** | Hindi/English/Hinglish text → parsed bill → **confirmation screen where every field is editable** → save. Never auto-saves. |
-| **Customers** | Add / edit / search / deactivate, opening balance (old udhaar), special rates, full khata with running balance, call & WhatsApp reminder. |
+| **New Bill** | 5 simple steps: customer → product rows (dropdown, qty, unit, rate, auto amount) → summary → Jama received → review & **Generate Bill**. Rate auto-fills (customer special rate > default) and can be changed for one bill without changing the customer's saved rate. |
+| **Navigation** | 7 sections with icons: Home, New Bill, Customers, Jama, Khata, Reports, Settings. Mobile bottom bar + "More" sheet. |
+| **Customers** | English name + optional Hindi name (typed by you, never auto-translated; searchable; printed on the PDF). Add / edit / search / deactivate, opening balance (old udhaar), special rates, full khata with running balance, call & WhatsApp reminder. |
 | **Products** | Catalogue with English + Hindi names, aliases (mava/mawa/khoya/खोया), unit, default rate, on/off. Add products without touching code. |
 | **Jama** | Record payments independently of bills; partial, multiple and advance payments; cancel wrong entries (a reversal entry is added). |
 | **Invoices** | A5 PDF in English + Hindi (Noto Sans Devanagari, correctly shaped), logo, previous balance, Jama, balance due. Cancelling a bill voids it and keeps the record. |
@@ -42,7 +41,9 @@ Ghee 5kg 800 rate
 | **Reports** | Daily / weekly / monthly sales, customer-wise sales, customer-wise baaki, product-wise sales, Jama collection. Excel & CSV export. |
 | **Settings** | Business name/address/logo/bill prefix, products, change password, staff logins. |
 
-### What the parser understands
+### What the text parser understands (API only)
+
+The New Bill screen no longer uses free-text entry. The `/api/billing/parse` endpoint is kept for backwards compatibility.
 
 | You type | Understood as |
 |---|---|

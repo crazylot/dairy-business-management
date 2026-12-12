@@ -45,6 +45,14 @@ def _unit_label(unit: str) -> str:
     return {"litre": "L", "piece": "pc", "packet": "pkt"}.get(unit, unit)
 
 
+def customer_display_name(name: str, name_hi: str | None) -> str:
+    """"राहुल शर्मा (Rahul Sharma)" when a Hindi name was entered, otherwise just the English name."""
+    name_hi = (name_hi or "").strip()
+    if not name_hi or name_hi == name.strip():
+        return name
+    return f"{name_hi} ({name})"
+
+
 def render_invoice_pdf(inv: Invoice, bs: BusinessSettings) -> bytes:
     pdf = InvoicePDF()
     pdf.footer_text = "Computer generated bill"
@@ -93,10 +101,12 @@ def render_invoice_pdf(inv: Invoice, bs: BusinessSettings) -> bytes:
     pdf.set_fill_color(*LIGHT)
     pdf.set_font("Noto", "", 8)
     pdf.set_text_color(*GREY)
-    pdf.cell(w, 5, "  Customer / ग्राहक", fill=True, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.cell(w, 5, "  ग्राहक का नाम / Customer Name:", fill=True, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     pdf.set_text_color(0, 0, 0)
     pdf.set_font("Noto", "B", 11)
-    pdf.cell(w, 6, f"  {c.name}", fill=True, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    # multi_cell so a long "हिंदी नाम (English Name)" wraps instead of running off the page
+    pdf.multi_cell(w, 6, f"  {customer_display_name(c.name, getattr(c, 'name_hi', None))}", fill=True,
+                   new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     details = " | ".join(x for x in [c.phone, c.address] if x)
     if details:
         pdf.set_font("Noto", "", 8.5)

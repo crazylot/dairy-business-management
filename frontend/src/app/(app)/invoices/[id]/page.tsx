@@ -4,7 +4,7 @@ import { use, useState } from "react";
 import { Ban } from "lucide-react";
 import { api, type Invoice } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
-import { fmtDate, inr, qtyStr, unitLabel } from "@/lib/format";
+import { customerName, fmtDate, inr, qtyStr, unitLabel } from "@/lib/format";
 import { ShareButtons } from "@/components/ShareButtons";
 import { Badge, Button, Card, cn, ErrorBox, Field, Input, Sheet, Spinner } from "@/components/ui";
 
@@ -41,18 +41,18 @@ export default function InvoicePage({ params }: { params: Promise<{ id: string }
 
       {inv.status === "cancelled" && (
         <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-red-800">
-          This bill was cancelled{inv.cancel_reason ? `: ${inv.cancel_reason}` : ""}. Its amount was removed from the customer&apos;s baaki.
+          This bill is cancelled{inv.cancel_reason ? `: ${inv.cancel_reason}` : ""}. Its amount was removed from the customer&apos;s baaki.
         </div>
       )}
 
       <Card>
-        <Link href={`/customers/${inv.customer_id}`} className="text-lg font-bold text-brand-800 underline-offset-4 hover:underline">{inv.customer_name}</Link>
+        <Link href={`/customers/${inv.customer_id}`} className="text-lg font-bold text-brand-800 underline-offset-4 hover:underline">{customerName(inv.customer_name, inv.customer_name_hi)}</Link>
         {inv.customer_phone && <div className="text-stone-500">{inv.customer_phone}</div>}
         <div className="mt-3 divide-y divide-stone-100">
           {inv.items.map((it) => (
             <div key={it.line_no} className="flex items-center justify-between py-2">
               <div>
-                <div className="font-semibold">{it.name_en}{it.name_hi && <span className="font-normal text-stone-500"> / {it.name_hi}</span>}</div>
+                <div className="font-semibold">{it.name_hi ? `${it.name_hi} / ${it.name_en}` : it.name_en}</div>
                 <div className="tabular text-sm text-stone-500">{qtyStr(it.quantity)} {unitLabel(it.unit)} × {inr(it.rate)}</div>
               </div>
               <div className="tabular font-bold">{inr(it.amount)}</div>
@@ -60,12 +60,12 @@ export default function InvoicePage({ params }: { params: Promise<{ id: string }
           ))}
         </div>
         <div className="tabular mt-2 space-y-1 border-t border-stone-200 pt-2">
-          <Line l="Bill total" v={inr(inv.subtotal)} />
+          <Line l="Items total" v={inr(inv.subtotal)} />
           <Line l="Previous baaki" v={inr(inv.previous_balance)} />
           <Line l="Jama" v={inr(inv.payment_received)} />
-          <Line l={bal < 0 ? "Advance" : "Baaki (after this bill)"} v={inr(Math.abs(bal))} strong />
+          <Line l={bal < 0 ? "Advance" : "Baaki"} v={inr(Math.abs(bal))} strong />
           {inv.current_balance !== null && inv.current_balance !== inv.balance_after && (
-            <p className="pt-1 text-sm text-stone-500">Current baaki today: <b>{inr(inv.current_balance)}</b></p>
+            <p className="pt-1 text-sm text-stone-500">Baaki today: <b>{inr(inv.current_balance)}</b></p>
           )}
         </div>
         {inv.notes && <p className="mt-2 text-stone-600">Note: {inv.notes}</p>}
@@ -75,19 +75,19 @@ export default function InvoicePage({ params }: { params: Promise<{ id: string }
 
       {inv.status === "final" && (
         <Button variant="ghost" className="w-full text-red-700" onClick={() => setCancelOpen(true)}>
-          <Ban className="h-5 w-5" /> Cancel this bill
+          <Ban className="h-5 w-5" /> Cancel bill
         </Button>
       )}
 
-      <Sheet open={cancelOpen} onClose={() => setCancelOpen(false)} title="Cancel bill? / बिल रद्द करें?">
+      <Sheet open={cancelOpen} onClose={() => setCancelOpen(false)} title="Cancel bill?">
         <p className="mb-3 text-stone-700">
-          The bill stays in records (marked cancelled) and {inr(inv.subtotal)} is removed from {inv.customer_name}&apos;s baaki.
-          {Number(inv.payment_received) > 0 && <> The Jama of {inr(inv.payment_received)} stays recorded (cancel it separately from the customer page if it was wrong).</>}
+          The bill stays on record (marked cancelled) and {inr(inv.subtotal)} is removed from the customer&apos;s baaki.
+          {Number(inv.payment_received) > 0 && <> The {inr(inv.payment_received)} jama stays (cancel it separately from the customer&apos;s khata if it is wrong).</>}
         </p>
-        <Field label="Reason / कारण"><Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. wrong customer" autoFocus /></Field>
+        <Field label="Reason"><Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. wrong customer" autoFocus /></Field>
         <div className="mt-3"><ErrorBox message={cErr} /></div>
         <div className="mt-4 flex gap-2">
-          <Button variant="outline" className="flex-1" onClick={() => setCancelOpen(false)}>Keep bill</Button>
+          <Button variant="outline" className="flex-1" onClick={() => setCancelOpen(false)}>Keep</Button>
           <Button variant="danger" className="flex-1" disabled={reason.trim().length < 2} loading={busy} onClick={cancel}>Cancel bill</Button>
         </div>
       </Sheet>
