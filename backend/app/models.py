@@ -7,6 +7,8 @@ Accounting model (customer khata):
   * every payment (Jama)     -> one CREDIT ledger entry
   * cancelling an invoice    -> a CREDIT reversal entry (invoice row kept, status=cancelled)
   * voiding a payment        -> a DEBIT reversal entry (payment row kept, status=void)
+  * items returned on a bill -> a CREDIT "return" entry (the bill itself is never edited)
+  * cancelling a return      -> a DEBIT "return_reversal" entry (return row kept, status=cancelled)
   * outstanding = SUM(debit) - SUM(credit)   (negative => customer has advance/credit)
 Ledger rows are append-only; nothing financial is ever updated in place or deleted.
 """
@@ -150,6 +152,9 @@ class Invoice(TimestampMixin, Base):
     items: Mapped[list[InvoiceItem]] = relationship(
         back_populates="invoice", cascade="all, delete-orphan", order_by="InvoiceItem.line_no"
     )
+    returns: Mapped[list[InvoiceReturn]] = relationship(
+        back_populates="invoice", order_by="InvoiceReturn.id"
+    )
 
     __table_args__ = (
         Index("ix_invoices_customer_date", "customer_id", "invoice_date"),
@@ -178,6 +183,57 @@ class InvoiceItem(Base):
         CheckConstraint("quantity > 0", name="ck_items_qty_pos"),
         CheckConstraint("rate >= 0", name="ck_items_rate_nonneg"),
     )
+
+
+class InvoiceReturn(TimestampMixin, Base):
+    """Goods a customer gave back against one bill (a credit note). The original bill stays untouched."""
+
+    __tablename__ = "invoice_returns"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    invoice_id: Mapped[int] = mapped_column(ForeignKey("invoices.id", ondelete="RESTRICT"), nullable=False, index=True)
+    customer_id: Mapped[int] = mapped_column(ForeignKey("customers.id", ondelete="RESTRICT"), nullable=False)
+    return_date: Mapped[dt.date] = mapped_column(Date, nullable=False)
+    total: Mapped[Decimal] = mapped_column(Money, nullable=False)
+    reason: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")  # active | cancelled
+    idempotency_key: Mapped[str | None] = mapped_column(String(64), unique=True)
+    cancelled_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    cancel_reason: Mapped[str | None] = mapped_column(Text)
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+
+    invoice: Mapped[Invoice] = relationship(back_populates="returns")
+    items: Mapped[list[InvoiceReturnItem]] = relationship(
+        back_populates="ret", cascade="all, delete-orphan", order_by="InvoiceReturnItem.line_no"
+    )
+
+    __table_args__ = (
+        Index("ix_returns_date", "return_date"),
+        CheckConstraint("total > 0", name="ck_returns_total_pos"),
+    )
+
+
+class InvoiceReturnItem(Base):
+    """One returned line. Name, unit and rate are copied from the bill line so the credit uses the billed rate."""
+
+    __tablename__ = "invoice_return_items"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    return_id: Mapped[int] = mapped_column(ForeignKey("invoice_returns.id", ondelete="CASCADE"), nullable=False,
+                                           index=True)
+    invoice_item_id: Mapped[int] = mapped_column(ForeignKey("invoice_items.id", ondelete="RESTRICT"), nullable=False,
+                                                 index=True)
+    line_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    name_en: Mapped[str] = mapped_column(String(100), nullable=False)
+    name_hi: Mapped[str | None] = mapped_column(String(100))
+    quantity: Mapped[Decimal] = mapped_column(Qty, nullable=False)
+    unit: Mapped[str] = mapped_column(String(10), nullable=False)
+    rate: Mapped[Decimal] = mapped_column(Money, nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Money, nullable=False)
+
+    ret: Mapped[InvoiceReturn] = relationship(back_populates="items")
+
+    __table_args__ = (CheckConstraint("quantity > 0", name="ck_return_items_qty_pos"),)
 
 
 class Payment(TimestampMixin, Base):
@@ -211,12 +267,13 @@ class LedgerEntry(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     customer_id: Mapped[int] = mapped_column(ForeignKey("customers.id", ondelete="RESTRICT"), nullable=False)
     entry_date: Mapped[dt.date] = mapped_column(Date, nullable=False)
-    # invoice | payment | invoice_reversal | payment_reversal | opening_balance
+    # invoice | payment | invoice_reversal | payment_reversal | opening_balance | return | return_reversal
     entry_type: Mapped[str] = mapped_column(String(30), nullable=False)
     debit: Mapped[Decimal] = mapped_column(Money, nullable=False, default=Decimal("0"))
     credit: Mapped[Decimal] = mapped_column(Money, nullable=False, default=Decimal("0"))
     invoice_id: Mapped[int | None] = mapped_column(ForeignKey("invoices.id", ondelete="RESTRICT"))
     payment_id: Mapped[int | None] = mapped_column(ForeignKey("payments.id", ondelete="RESTRICT"))
+    return_id: Mapped[int | None] = mapped_column(ForeignKey("invoice_returns.id", ondelete="RESTRICT"))
     description: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))

@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useState } from "react";
-import { ArrowDownLeft, BarChart3, BookOpen, ChevronRight, IndianRupee, Plus, ReceiptText, Users } from "lucide-react";
+import { ArrowDownLeft, BarChart3, BookOpen, ChevronRight, IndianRupee, Plus, ReceiptText, Undo2, Users } from "lucide-react";
 import { useApi } from "@/lib/hooks";
 import { dayLabel, fmtTime, inr } from "@/lib/format";
 import { PeriodPicker, PRESETS, periodText, type Period } from "@/components/PeriodPicker";
@@ -9,7 +9,7 @@ import { NameBlock } from "@/components/AppShell";
 import { Badge, buttonVariants, Card, cn, ErrorBox, Spinner } from "@/components/ui";
 
 type Event = {
-  type: "bill" | "jama"; id: number; created_at: string; customer_id: number; customer_name: string; customer_name_hi?: string | null;
+  type: "bill" | "jama" | "return"; id: number; created_at: string; customer_id: number; customer_name: string; customer_name_hi?: string | null;
   amount: string; status: string; reference: string; detail: string; invoice_id?: number | null;
 };
 type Activity = {
@@ -109,6 +109,7 @@ function Kpi({ label, value, tone, href }: { label: string; value: string; tone?
 }
 
 function EventRow({ e }: { e: Event }) {
+  if (e.type === "return") return <ReturnRow e={e} />;
   const isBill = e.type === "bill";
   const off = e.status === "cancelled" || e.status === "void";
   const href = isBill ? `/invoices/${e.id}` : `/customers/${e.customer_id}`;
@@ -131,6 +132,27 @@ function EventRow({ e }: { e: Event }) {
         <div className={cn("tabular font-bold", off ? "text-stone-400 line-through" : isBill ? "text-stone-900" : "text-emerald-700")}>
           {isBill ? "" : "+"}{inr(e.amount)}
         </div>
+        <div className="text-[12px] text-stone-400">{fmtTime(e.created_at)}</div>
+      </div>
+    </Link>
+  );
+}
+
+/** Goods given back on a bill: shown in red and taken off the day's sales. */
+function ReturnRow({ e }: { e: Event }) {
+  const off = e.status === "cancelled";
+  return (
+    <Link href={`/invoices/${e.invoice_id}`} className="flex items-center gap-3 px-3 py-3 active:bg-stone-50">
+      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-red-50 text-red-700"><Undo2 className="h-5 w-5" /></span>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2">
+          <NameBlock name={e.customer_name} name_hi={e.customer_name_hi} className="min-w-0" />
+          {off && <Badge tone="red">Undone</Badge>}
+        </div>
+        <div className="truncate text-[13px] text-stone-500">Return · {e.reference} · {e.detail}</div>
+      </div>
+      <div className="shrink-0 text-right">
+        <div className={cn("tabular font-bold", off ? "text-stone-400 line-through" : "text-red-700")}>−{inr(e.amount)}</div>
         <div className="text-[12px] text-stone-400">{fmtTime(e.created_at)}</div>
       </div>
     </Link>

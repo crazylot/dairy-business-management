@@ -19,6 +19,8 @@ FONT_DIR = Path(__file__).resolve().parent.parent / "assets" / "fonts"
 GREEN = (22, 101, 52)
 LIGHT = (240, 247, 242)
 GREY = (90, 90, 90)
+RED = (176, 32, 32)
+LIGHT_RED = (253, 242, 242)
 
 
 class InvoicePDF(FPDF):
@@ -53,7 +55,8 @@ def customer_display_name(name: str, name_hi: str | None) -> str:
     return f"{name_hi} ({name})"
 
 
-def render_invoice_pdf(inv: Invoice, bs: BusinessSettings) -> bytes:
+def render_invoice_pdf(inv: Invoice, bs: BusinessSettings, figures: dict | None = None) -> bytes:
+    """figures: from services.returns.bill_figures. Without it the bill prints its original snapshot."""
     pdf = InvoicePDF()
     pdf.footer_text = "Computer generated bill"
     pdf.alias_nb_pages()
@@ -146,17 +149,28 @@ def render_invoice_pdf(inv: Invoice, bs: BusinessSettings) -> bytes:
     pdf.line(pdf.l_margin, pdf.get_y(), pdf.l_margin + w, pdf.get_y())
     pdf.ln(2)
 
+    # ---------------- returned goods (credit notes); the ordered items above are never changed
+    active_returns = [r for r in getattr(inv, "returns", []) if r.status == "active"] if figures else []
+    if active_returns:
+        _returns_table(pdf, active_returns, cols, w)
+
     # ---------------- totals
-    bal = money(inv.balance_after)
-    rows = [
-        ("Subtotal / कुल बिल", format_inr(inv.subtotal), False),
+    if figures:
+        net, jama, bal = money(figures["net_total"]), money(figures["total_jama"]), money(figures["final_balance"])
+    else:
+        net, jama, bal = money(inv.subtotal), money(inv.payment_received), money(inv.balance_after)
+    rows = [("Subtotal / कुल बिल", format_inr(inv.subtotal), False)]
+    if active_returns:
+        rows += [("Returned / वापसी", "- " + format_inr(figures["returns_total"]), False),
+                 ("Net Bill / शुद्ध बिल", format_inr(net), True)]
+    rows += [
         ("Previous Balance / पिछला बाकी", format_inr(inv.previous_balance), False),
-        ("Total / कुल देय", format_inr(money(inv.previous_balance) + money(inv.subtotal)), True),
-        ("Jama / जमा", format_inr(inv.payment_received), False),
+        ("Total / कुल देय", format_inr(money(inv.previous_balance) + net), True),
+        ("Jama / जमा", format_inr(jama), False),
     ]
     label_w, val_w = 62, 34
     x0 = pdf.l_margin + w - label_w - val_w
-    if pdf.will_page_break(40):
+    if pdf.will_page_break(52):
         pdf.add_page()
     for label, val, bold in rows:
         pdf.set_x(x0)
@@ -190,6 +204,46 @@ def render_invoice_pdf(inv: Invoice, bs: BusinessSettings) -> bytes:
         _cancel_stamp(pdf, inv.cancel_reason)
 
     return bytes(pdf.output())
+
+
+def _returns_table(pdf: FPDF, rets, cols, w) -> None:
+    if pdf.will_page_break(20):
+        pdf.add_page()
+    pdf.set_font("Noto", "B", 8.5)
+    pdf.set_fill_color(*RED)
+    pdf.set_text_color(255, 255, 255)
+    pdf.cell(w, 6.5, "  Returned / वापसी", fill=True, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.set_text_color(0, 0, 0)
+    n = 0
+    for r in rets:
+        for ri in r.items:
+            n += 1
+            name = ri.name_en + (f" / {ri.name_hi}" if ri.name_hi else "") + f" ({r.return_date.strftime('%d-%m')})"
+            pdf.set_fill_color(*LIGHT_RED)
+            pdf.set_font("Noto", "", 9)
+            lines = pdf.multi_cell(cols[1], 6, name, dry_run=True, output="LINES")
+            h = 6 * max(1, len(lines))
+            if pdf.will_page_break(h):
+                pdf.add_page()
+            x, y = pdf.get_x(), pdf.get_y()
+            pdf.cell(cols[0], h, str(n), align="C", fill=True)
+            pdf.multi_cell(cols[1], 6, name, fill=True, new_x=XPos.RIGHT, new_y=YPos.TOP, max_line_height=6)
+            pdf.set_xy(x + cols[0] + cols[1], y)
+            pdf.cell(cols[2], h, f"{format_qty(ri.quantity)} {_unit_label(ri.unit)}", align="R", fill=True)
+            pdf.cell(cols[3], h, format_inr(ri.rate), align="R", fill=True)
+            pdf.set_font("Noto", "B", 9)
+            pdf.set_text_color(*RED)
+            pdf.cell(cols[4], h, "- " + format_inr(ri.amount), align="R", fill=True,
+                     new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+            pdf.set_text_color(0, 0, 0)
+        if r.reason:
+            pdf.set_font("Noto", "", 7.5)
+            pdf.set_text_color(*GREY)
+            pdf.multi_cell(w, 4, f"   Reason: {r.reason}", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+            pdf.set_text_color(0, 0, 0)
+    pdf.set_draw_color(*RED)
+    pdf.line(pdf.l_margin, pdf.get_y(), pdf.l_margin + w, pdf.get_y())
+    pdf.ln(2)
 
 
 def _cancel_stamp(pdf: FPDF, reason: str | None) -> None:

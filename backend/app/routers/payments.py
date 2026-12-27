@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..deps import get_current_user
-from ..models import Customer, Payment, User
+from ..models import Customer, Invoice, Payment, User
 from ..schemas import CancelIn, PaymentCreate, PaymentOut
 from ..services import ledger
 
@@ -29,10 +29,16 @@ def create_payment(body: PaymentCreate, response: Response, db: Session = Depend
     c = db.get(Customer, body.customer_id)
     if not c:
         raise HTTPException(404, "Customer not found")
+    if body.invoice_id is not None:
+        inv = db.get(Invoice, body.invoice_id)
+        if inv is None or inv.customer_id != c.id:
+            raise HTTPException(400, "That bill does not belong to this customer")
+        if inv.status != "final":
+            raise HTTPException(400, "That bill is cancelled")
     try:
         p, created = ledger.record_payment(db, customer_id=c.id, amount=body.amount, payment_date=body.payment_date,
                                            mode=body.mode, note=body.note, idempotency_key=body.idempotency_key,
-                                           user_id=user.id)
+                                           invoice_id=body.invoice_id, user_id=user.id)
     except ledger.LedgerError as e:
         db.rollback()
         raise HTTPException(400, str(e))

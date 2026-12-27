@@ -230,6 +230,7 @@ class InvoiceCreate(BaseModel):
 
 
 class InvoiceItemOut(ORM):
+    id: int
     line_no: int
     product_id: int | None
     name_en: str
@@ -238,6 +239,43 @@ class InvoiceItemOut(ORM):
     unit: str
     rate: Decimal
     amount: Decimal
+    returned_quantity: Decimal = Decimal("0")  # sum over active returns; what is left can still be returned
+
+
+class ReturnItemIn(BaseModel):
+    invoice_item_id: int
+    quantity: Decimal = Field(gt=0, max_digits=12, decimal_places=3)
+
+
+class ReturnCreate(BaseModel):
+    idempotency_key: str = Field(min_length=8, max_length=64)
+    return_date: dt.date | None = None
+    reason: str | None = Field(default=None, max_length=500)
+    items: list[ReturnItemIn] = Field(min_length=1, max_length=100)
+
+    _strip_reason = field_validator("reason", mode="before")(lambda v: (v.strip() or None) if isinstance(v, str) else v)
+
+
+class ReturnItemOut(ORM):
+    invoice_item_id: int
+    line_no: int
+    name_en: str
+    name_hi: str | None
+    quantity: Decimal
+    unit: str
+    rate: Decimal
+    amount: Decimal
+
+
+class ReturnOut(ORM):
+    id: int
+    return_date: dt.date
+    total: Decimal
+    reason: str | None
+    status: str
+    cancel_reason: str | None
+    created_at: dt.datetime
+    items: list[ReturnItemOut]
 
 
 class InvoiceOut(ORM):
@@ -259,6 +297,14 @@ class InvoiceOut(ORM):
     items: list[InvoiceItemOut]
     current_balance: Decimal | None = None
     whatsapp_message: str | None = None
+    # Returns and later Jama against this bill. With none of them, net_total == subtotal,
+    # total_jama == payment_received and final_balance == balance_after.
+    returns: list[ReturnOut] = []
+    returns_total: Decimal = Decimal("0")
+    net_total: Decimal | None = None
+    later_jama: Decimal = Decimal("0")
+    total_jama: Decimal | None = None
+    final_balance: Decimal | None = None
 
 
 class InvoiceSummary(BaseModel):
@@ -272,6 +318,7 @@ class InvoiceSummary(BaseModel):
     subtotal: Decimal
     payment_received: Decimal
     items_summary: str
+    returns_total: Decimal = Decimal("0")
 
 
 class CancelIn(BaseModel):
@@ -287,6 +334,7 @@ class DuplicateCheckIn(BaseModel):
 class PaymentCreate(BaseModel):
     idempotency_key: str = Field(min_length=8, max_length=64)
     customer_id: int
+    invoice_id: int | None = None  # set when the Jama is taken against a particular bill
     amount: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
     payment_date: dt.date | None = None
     mode: PaymentMode = "cash"
@@ -321,6 +369,7 @@ class LedgerRow(BaseModel):
     invoice_id: int | None
     invoice_number: str | None
     payment_id: int | None
+    return_id: int | None = None
 
 
 class LedgerOut(BaseModel):

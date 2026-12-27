@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from ..audit import audit
-from ..models import BusinessSettings, Customer, CustomerProductRate, Invoice, InvoiceItem, Product
+from ..models import BusinessSettings, Customer, CustomerProductRate, Invoice, InvoiceItem, InvoiceReturn, Product
 from ..money import ZERO, financial_year, format_inr, format_qty, line_amount, money, qty, today
 from . import ledger
 from .parser import ProductRef, parse_bill, rank_customers
@@ -216,8 +216,9 @@ def cancel_invoice(db: Session, invoice_id: int, reason: str, user_id: int | Non
 
     Jama taken along with the bill is NOT reversed automatically (the cash was really received);
     it stays as customer credit unless the user cancels that payment separately.
+    Goods already returned on the bill were credited then, so only what is left of the bill is reversed.
     """
-    inv = db.get(Invoice, invoice_id)
+    inv = load_invoice(db, invoice_id)
     if inv is None:
         raise BillingError("Invoice not found")
     if inv.status == "cancelled":
@@ -227,11 +228,14 @@ def cancel_invoice(db: Session, invoice_id: int, reason: str, user_id: int | Non
         inv.status = "cancelled"
         inv.cancelled_at = dt.datetime.now(dt.timezone.utc)
         inv.cancel_reason = reason
-        if money(inv.subtotal) > 0:
+        returned = money(sum((money(r.total) for r in inv.returns if r.status == "active"), ZERO))
+        to_reverse = money(money(inv.subtotal) - returned)
+        if to_reverse > 0:
             ledger.post_entry(db, customer_id=inv.customer_id, entry_date=today(), entry_type="invoice_reversal",
-                              credit=inv.subtotal, invoice_id=inv.id,
+                              credit=to_reverse, invoice_id=inv.id,
                               description=f"Bill {inv.invoice_number} cancelled: {reason}", user_id=user_id)
-        audit(db, user_id, "cancel", "invoice", inv.id, number=inv.invoice_number, reason=reason)
+        audit(db, user_id, "cancel", "invoice", inv.id, number=inv.invoice_number, reason=reason,
+              reversed=to_reverse, already_returned=returned)
         db.commit()
     except Exception:
         db.rollback()
@@ -240,22 +244,33 @@ def cancel_invoice(db: Session, invoice_id: int, reason: str, user_id: int | Non
 
 
 def load_invoice(db: Session, invoice_id: int) -> Invoice | None:
-    return db.execute(select(Invoice).options(selectinload(Invoice.items), selectinload(Invoice.customer))
-                      .where(Invoice.id == invoice_id)).scalar_one_or_none()
+    return db.execute(select(Invoice).options(
+        selectinload(Invoice.items), selectinload(Invoice.customer),
+        selectinload(Invoice.returns).selectinload(InvoiceReturn.items),
+    ).where(Invoice.id == invoice_id)).scalar_one_or_none()
 
 
 # ------------------------------------------------------------------ sharing
-def whatsapp_message(inv: Invoice, business_name: str) -> str:
+def whatsapp_message(inv: Invoice, business_name: str, figures: dict | None = None) -> str:
     name = inv.customer.name
     lines = [f"Namaste {name} ji,", "", f"Aapka {inv.invoice_date.strftime('%d-%m-%Y')} ka dairy bill "
              f"({inv.invoice_number}) attached hai.", ""]
     for it in inv.items:
         lines.append(f"• {it.name_en} {format_qty(it.quantity)} {it.unit} × {format_inr(it.rate)} = {format_inr(it.amount)}")
     lines += ["", f"Total Bill: {format_inr(inv.subtotal)}"]
+    active = [r for r in inv.returns if r.status == "active"] if figures else []
+    if active:
+        lines += ["", "Wapas (Returned):"]
+        for r in active:
+            for ri in r.items:
+                lines.append(f"• {ri.name_en} {format_qty(ri.quantity)} {ri.unit} × {format_inr(ri.rate)} = "
+                             f"-{format_inr(ri.amount)}")
+        lines += [f"Total Wapas: -{format_inr(figures['returns_total'])}",
+                  f"Net Bill: {format_inr(figures['net_total'])}"]
     if money(inv.previous_balance) != 0:
         lines.append(f"Pichhla Baaki: {format_inr(inv.previous_balance)}")
-    lines.append(f"Jama: {format_inr(inv.payment_received)}")
-    bal = money(inv.balance_after)
+    lines.append(f"Jama: {format_inr(figures['total_jama'] if figures else inv.payment_received)}")
+    bal = money(figures["final_balance"]) if figures else money(inv.balance_after)
     lines.append(f"Baaki: {format_inr(bal)}" if bal >= 0 else f"Advance: {format_inr(-bal)}")
     if inv.status == "cancelled":
         lines.insert(0, "*BILL CANCELLED*")

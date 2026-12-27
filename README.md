@@ -37,8 +37,9 @@ A mobile-first, installable (PWA) billing app for a small dairy business — a s
 | **Products** | Catalogue with English + Hindi names, aliases (mava/mawa/khoya/खोया), unit, default rate, on/off. Add products without touching code. |
 | **Jama** | Record payments independently of bills; partial, multiple and advance payments; cancel wrong entries (a reversal entry is added). |
 | **Invoices** | A5 PDF in English + Hindi (Noto Sans Devanagari, correctly shaped), logo, previous balance, Jama, balance due. Cancelling a bill voids it and keeps the record. |
+| **Returns** | Goods given back after a bill: open the bill → **Return items**, enter quantities. Credited at the bill's rate, never more than was billed. The bill keeps its original items; the PDF adds a "Returned / वापसी" section and the net bill. Several returns per bill; a wrong return can be undone. **Jama** on the bill page records money against that bill. |
 | **WhatsApp** | Native Android share sheet with the PDF attached and a pre-filled message; falls back to download + `wa.me` link. |
-| **Reports** | Daily / weekly / monthly sales, customer-wise sales, customer-wise baaki, product-wise sales, Jama collection. Excel & CSV export. |
+| **Reports** | Sales are net of returns (a return counts on the day the goods came back). Daily / weekly / monthly sales, customer-wise sales, customer-wise baaki, product-wise sales, Jama collection. Excel & CSV export. |
 | **Settings** | Business name/address/logo/bill prefix, products, change password, staff logins. |
 
 ### What the text parser understands (API only)
@@ -121,10 +122,11 @@ business_settings (1 row: profile, logo, invoice counter)
 customers 1───* customer_product_rates *───1 products
     │
     ├──* invoices 1───* invoice_items *───(0..1) products
-    │        │
+    │        │                 └──* invoice_return_items
+    │        └──* invoice_returns 1───* invoice_return_items
     ├──* payments ──(0..1)── invoices      (Jama taken with a bill)
     │
-    └──* ledger_entries ──(0..1) invoices / payments
+    └──* ledger_entries ──(0..1) invoices / payments / invoice_returns
 audit_logs (who did what, when, with details)
 ```
 
@@ -139,6 +141,9 @@ audit_logs (who did what, when, with details)
 | Jama (with a bill or separately) | `payment` **credit** |
 | Bill cancelled | invoice row kept (`status=cancelled`) + `invoice_reversal` **credit** |
 | Jama cancelled | payment row kept (`status=void`) + `payment_reversal` **debit** |
+| Items returned on a bill | bill untouched; `invoice_returns` row + `return` **credit** (qty × the bill's rate) |
+| Return undone | return row kept (`status=cancelled`) + `return_reversal` **debit** |
+| Bill cancelled after a return | `invoice_reversal` credit is only what was not already returned |
 | New customer with old udhaar | `opening_balance` debit (or credit for an advance) |
 
 `Outstanding = Σ debit − Σ credit`. A negative value is shown as **Advance**. A DB check constraint forces each row to be exactly one of debit or credit. Bills store a snapshot (previous balance, Jama, balance after) for printing, but the ledger is always the source of truth.
@@ -278,6 +283,8 @@ Open the Vercel URL in **Chrome**, tap **⋮ → Add to Home screen / Install ap
 
 **A mistake?**
 * Wrong bill: open the bill, tap **Cancel this bill**, then make a new one.
+* Customer gave some items back: open the bill, tap **Return items**, type how much came back, **Save return**. Then tap **Jama** on the same bill when they pay, and share the PDF: it shows ordered items, returned items and the net amount.
+* Return entered by mistake: open the bill, tap **Undo** next to that return.
 * Wrong Jama: open the customer, tap that Jama entry, then **Cancel Jama**.
 
 Nothing is ever deleted; every change is recorded.
