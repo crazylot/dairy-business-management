@@ -19,6 +19,8 @@ const TYPE_LABEL: Record<string, { label: string; tone: "neutral" | "green" | "r
   invoice_reversal: { label: "Bill cancelled", tone: "amber" },
   payment_reversal: { label: "Jama cancelled", tone: "red" },
   opening_balance: { label: "Old baaki", tone: "neutral" },
+  return: { label: "Return", tone: "amber" },
+  return_reversal: { label: "Return undone", tone: "neutral" },
 };
 
 export default function CustomerPage({ params }: { params: Promise<{ id: string }> }) {
@@ -33,7 +35,7 @@ export default function CustomerPage({ params }: { params: Promise<{ id: string 
   if (error || !data) return <ErrorBox message={error || "Not found"} />;
   const c = data.customer;
   const bal = Number(c.balance);
-  const remind = `Namaste ${c.name} ji,\n\nAapka dairy ka baaki ${inr(c.balance)} hai. Kripya jald jama karein.\n\nDhanyavaad!`;
+  const remind = `Namaste ${c.name} ji,\n\nAapka Kansal dairy ka baaki ${inr(c.balance)} hai. Kripya jald jama karein.\n\nDhanyavaad!`;
 
   return (
     <div className="space-y-4">
@@ -91,7 +93,7 @@ export default function CustomerPage({ params }: { params: Promise<{ id: string 
             })}
           </Card>
         )}
-        <p className="mt-2 px-1 text-sm text-stone-500">Tap a bill to open it. Tap a jama entered by mistake to cancel it.</p>
+        <p className="mt-2 px-1 text-sm text-stone-500">Tap a bill or return to open the bill. Tap a jama entered by mistake to cancel it.</p>
       </section>
 
       <CustomerForm open={editing} onClose={() => setEditing(false)} customer={c} onSaved={() => { setEditing(false); reload(); }} />

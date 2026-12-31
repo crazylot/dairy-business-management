@@ -78,16 +78,26 @@ export type Product = {
   id: number; name_en: string; name_hi: string | null; aliases: string[]; unit: string; default_rate: string;
   is_active: boolean; sort_order: number;
 };
-export type InvoiceItem = { line_no: number; product_id: number | null; name_en: string; name_hi: string | null; quantity: string; unit: string; rate: string; amount: string };
+export type InvoiceItem = {
+  id: number; line_no: number; product_id: number | null; name_en: string; name_hi: string | null; quantity: string; unit: string; rate: string; amount: string;
+  returned_quantity: string;
+};
+export type ReturnItem = { invoice_item_id: number; line_no: number; name_en: string; name_hi: string | null; quantity: string; unit: string; rate: string; amount: string };
+export type ReturnRec = {
+  id: number; return_date: string; total: string; reason: string | null; status: "active" | "cancelled"; cancel_reason: string | null;
+  created_at: string; items: ReturnItem[];
+};
 export type Invoice = {
   id: number; invoice_number: string; customer_id: number; customer_name: string; customer_name_hi: string | null; customer_phone: string | null;
   invoice_date: string; status: "final" | "cancelled"; subtotal: string; previous_balance: string; payment_received: string;
   balance_after: string; notes: string | null; cancel_reason: string | null; created_at: string; items: InvoiceItem[];
   current_balance: string | null; whatsapp_message: string | null;
+  /** Goods given back and Jama taken later against this bill. Without them these equal the original figures. */
+  returns: ReturnRec[]; returns_total: string; net_total: string; later_jama: string; total_jama: string; final_balance: string;
 };
 export type InvoiceSummary = {
   id: number; invoice_number: string; customer_id: number; customer_name: string; customer_name_hi: string | null; invoice_date: string;
-  status: string; subtotal: string; payment_received: string; items_summary: string;
+  status: string; subtotal: string; payment_received: string; items_summary: string; returns_total: string;
 };
 export type Payment = {
   id: number; customer_id: number; customer_name: string; customer_name_hi: string | null; invoice_id: number | null; payment_date: string; amount: string;
@@ -96,6 +106,7 @@ export type Payment = {
 export type LedgerRow = {
   id: number; entry_date: string; entry_type: string; description: string | null; debit: string; credit: string;
   running_balance: string; invoice_id: number | null; invoice_number: string | null; payment_id: number | null;
+  return_id: number | null;
 };
 export const UNITS = ["kg", "g", "litre", "ml", "piece", "packet", "dozen"] as const;
 /** Unit names for dropdowns. */

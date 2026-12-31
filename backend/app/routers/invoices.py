@@ -1,4 +1,5 @@
 import datetime as dt
+from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import select
@@ -8,8 +9,9 @@ from ..database import get_db
 from ..deps import get_current_user
 from ..models import Customer, Invoice, User
 from ..money import format_qty
-from ..schemas import (CancelIn, DuplicateCheckIn, InvoiceCreate, InvoiceOut, InvoiceSummary, ParseIn, ParseOut)
-from ..services import billing, ledger
+from ..schemas import (CancelIn, DuplicateCheckIn, InvoiceCreate, InvoiceItemOut, InvoiceOut, InvoiceSummary, ParseIn,
+                       ParseOut, ReturnCreate, ReturnOut)
+from ..services import billing, ledger, returns
 from ..services.pdf import render_invoice_pdf
 
 router = APIRouter(prefix="/api", tags=["billing"])
@@ -17,13 +19,18 @@ router = APIRouter(prefix="/api", tags=["billing"])
 
 def invoice_out(db: Session, inv: Invoice) -> InvoiceOut:
     bs = billing.get_business(db)
+    fig = returns.bill_figures(db, inv)
+    done = returns.returned_by_item(inv)
+    items = [InvoiceItemOut.model_validate(it).model_copy(
+        update={"returned_quantity": done.get(it.id, (Decimal("0"), Decimal("0")))[0]}) for it in inv.items]
     return InvoiceOut(
         id=inv.id, invoice_number=inv.invoice_number, customer_id=inv.customer_id, customer_name=inv.customer.name,
         customer_name_hi=inv.customer.name_hi, customer_phone=inv.customer.phone, invoice_date=inv.invoice_date, status=inv.status, subtotal=inv.subtotal,
         previous_balance=inv.previous_balance, payment_received=inv.payment_received,
         balance_after=inv.balance_after, notes=inv.notes, cancel_reason=inv.cancel_reason, created_at=inv.created_at,
-        items=inv.items, current_balance=ledger.customer_balance(db, inv.customer_id),
-        whatsapp_message=billing.whatsapp_message(inv, bs.business_name))
+        items=items, current_balance=ledger.customer_balance(db, inv.customer_id),
+        whatsapp_message=billing.whatsapp_message(inv, bs.business_name, fig),
+        returns=[ReturnOut.model_validate(r) for r in inv.returns], **fig)
 
 
 def summary(inv: Invoice) -> InvoiceSummary:
@@ -31,6 +38,7 @@ def summary(inv: Invoice) -> InvoiceSummary:
         id=inv.id, invoice_number=inv.invoice_number, customer_id=inv.customer_id, customer_name=inv.customer.name,
         customer_name_hi=inv.customer.name_hi, invoice_date=inv.invoice_date, status=inv.status, subtotal=inv.subtotal,
         payment_received=inv.payment_received,
+        returns_total=returns.active_returns_total(inv),
         items_summary=", ".join(f"{i.name_en} {format_qty(i.quantity)}{i.unit}" for i in inv.items))
 
 
@@ -62,7 +70,8 @@ def create_invoice(body: InvoiceCreate, response: Response, db: Session = Depend
 def list_invoices(customer_id: int | None = None, date_from: dt.date | None = None, date_to: dt.date | None = None,
                   q: str | None = None, limit: int = 50, offset: int = 0,
                   db: Session = Depends(get_db), _: User = Depends(get_current_user)):
-    query = (select(Invoice).options(selectinload(Invoice.items), selectinload(Invoice.customer))
+    query = (select(Invoice).options(selectinload(Invoice.items), selectinload(Invoice.customer),
+                                     selectinload(Invoice.returns))
              .order_by(Invoice.invoice_date.desc(), Invoice.id.desc()).limit(min(limit, 200)).offset(offset))
     if customer_id:
         query = query.where(Invoice.customer_id == customer_id)
@@ -92,12 +101,40 @@ def cancel_invoice(invoice_id: int, body: CancelIn, db: Session = Depends(get_db
     return invoice_out(db, billing.load_invoice(db, invoice_id))
 
 
+@router.post("/invoices/{invoice_id}/returns", response_model=InvoiceOut)
+def create_return(invoice_id: int, body: ReturnCreate, response: Response, db: Session = Depends(get_db),
+                  user: User = Depends(get_current_user)):
+    """Record goods the customer gave back on this bill. The bill itself is not changed."""
+    try:
+        r, created = returns.create_return(db, invoice_id, items=[(i.invoice_item_id, i.quantity) for i in body.items],
+                                           return_date=body.return_date, reason=body.reason,
+                                           idempotency_key=body.idempotency_key, user_id=user.id)
+    except (returns.ReturnError, ledger.LedgerError) as e:
+        raise HTTPException(400, str(e))
+    if r.invoice_id != invoice_id:
+        raise HTTPException(409, "This request was already used for another bill")
+    response.status_code = 201 if created else 200
+    db.expire_all()
+    return invoice_out(db, billing.load_invoice(db, invoice_id))
+
+
+@router.post("/returns/{return_id}/cancel", response_model=InvoiceOut)
+def cancel_return(return_id: int, body: CancelIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    try:
+        r = returns.cancel_return(db, return_id, body.reason, user.id)
+    except (returns.ReturnError, ledger.LedgerError) as e:
+        raise HTTPException(400, str(e))
+    invoice_id = r.invoice_id
+    db.expire_all()
+    return invoice_out(db, billing.load_invoice(db, invoice_id))
+
+
 @router.get("/invoices/{invoice_id}/pdf")
 def invoice_pdf(invoice_id: int, db: Session = Depends(get_db), _: User = Depends(get_current_user)):
     inv = billing.load_invoice(db, invoice_id)
     if not inv:
         raise HTTPException(404, "Invoice not found")
-    pdf = render_invoice_pdf(inv, billing.get_business(db))
+    pdf = render_invoice_pdf(inv, billing.get_business(db), returns.bill_figures(db, inv))
     fname = f"{inv.invoice_number.replace('/', '-')}_{inv.customer.name.replace(' ', '_')}.pdf"
     return Response(pdf, media_type="application/pdf",
                     headers={"Content-Disposition": f'inline; filename="{fname.encode("ascii", "ignore").decode()}"'})

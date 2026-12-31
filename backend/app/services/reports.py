@@ -12,9 +12,12 @@ from openpyxl.styles import Font, PatternFill
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..models import Customer, Invoice, InvoiceItem, Payment
+from ..models import Customer, Invoice, InvoiceItem, InvoiceReturn, InvoiceReturnItem, Payment
 from ..money import ZERO, format_qty, money, qty, today
 from .ledger import customer_totals
+from .returns import returns_between
+
+# Sales figures are NET of goods given back: a return reduces sales on the day it was recorded.
 
 REPORTS = {
     "sales": "Sales (daily / weekly / monthly)",
@@ -47,6 +50,8 @@ def sales_report(db: Session, date_from: dt.date, date_to: dt.date, group: str =
         r["sales"] += money(sub)
     for d, amt in pays:
         agg[_period_key(d, group)]["collected"] += money(amt)
+    for d, total, _ in returns_between(db, date_from, date_to):
+        agg[_period_key(d, group)]["sales"] -= money(total)
     rows = [{"period": k, **v} for k, v in sorted(agg.items())]
     return {"columns": [("period", "Period"), ("bills", "Bills"), ("sales", "Sales ₹"), ("collected", "Jama ₹")],
             "rows": rows, "totals": {"period": "Total", "bills": sum(r["bills"] for r in rows),
@@ -61,7 +66,10 @@ def customer_sales_report(db: Session, date_from: dt.date, date_to: dt.date) -> 
          .group_by(Customer.id, Customer.name))
     pay = dict(db.execute(select(Payment.customer_id, func.sum(Payment.amount)).where(
         Payment.status == "active", Payment.payment_date.between(date_from, date_to)).group_by(Payment.customer_id)).all())
-    rows = [{"customer": n, "bills": c, "sales": money(s), "collected": money(pay.get(cid))}
+    ret: dict[int, Decimal] = defaultdict(lambda: ZERO)
+    for _, total, cid in returns_between(db, date_from, date_to):
+        ret[cid] += money(total)
+    rows = [{"customer": n, "bills": c, "sales": money(s) - ret.get(cid, ZERO), "collected": money(pay.get(cid))}
             for cid, n, c, s in db.execute(q)]
     rows.sort(key=lambda r: r["sales"], reverse=True)
     return {"columns": [("customer", "Customer"), ("bills", "Bills"), ("sales", "Sales ₹"), ("collected", "Jama ₹")],
@@ -108,9 +116,18 @@ def product_sales_report(db: Session, date_from: dt.date, date_to: dt.date) -> d
          .join(Invoice, Invoice.id == InvoiceItem.invoice_id)
          .where(Invoice.status == "final", Invoice.invoice_date.between(date_from, date_to))
          .group_by(InvoiceItem.name_en, InvoiceItem.unit))
+    rq = (select(InvoiceReturnItem.name_en, InvoiceReturnItem.unit, func.sum(InvoiceReturnItem.quantity),
+                 func.sum(InvoiceReturnItem.amount))
+          .join(InvoiceReturn, InvoiceReturn.id == InvoiceReturnItem.return_id)
+          .join(Invoice, Invoice.id == InvoiceReturn.invoice_id)
+          .where(InvoiceReturn.status == "active", Invoice.status == "final",
+                 InvoiceReturn.return_date.between(date_from, date_to))
+          .group_by(InvoiceReturnItem.name_en, InvoiceReturnItem.unit))
+    returned = {(n, u): (qty(qs), money(a)) for n, u, qs, a in db.execute(rq)}
     rows = []
     for name, unit, qsum, amt in db.execute(q):
-        qs, a = qty(qsum), money(amt)
+        rq_, ra = returned.get((name, unit), (Decimal("0"), ZERO))
+        qs, a = qty(qsum) - rq_, money(amt) - ra
         rows.append({"product": name, "quantity": qs, "unit": unit, "amount": a,
                      "avg_rate": money(a / qs) if qs else ZERO})
     rows.sort(key=lambda r: r["amount"], reverse=True)
@@ -209,6 +226,8 @@ def summary_report(db: Session, date_from: dt.date, date_to: dt.date) -> dict:
     for d, amt in db.execute(select(Payment.payment_date, Payment.amount).where(
             Payment.status == "active", Payment.payment_date.between(date_from, date_to))):
         daily[d]["jama"] += money(amt)
+    for d, total, _ in returns_between(db, date_from, date_to):
+        daily[d]["sales"] -= money(total)
 
     sales = sum((v["sales"] for v in daily.values()), ZERO)
     jama = sum((v["jama"] for v in daily.values()), ZERO)
@@ -264,10 +283,27 @@ def activity(db: Session, date_from: dt.date, date_to: dt.date) -> dict:
             "detail": p.note or "", "invoice_id": p.invoice_id,
         })
 
+    rets = db.execute(select(InvoiceReturn, Invoice.invoice_number, Invoice.status, Customer.name, Customer.name_hi)
+                      .options(selectinload(InvoiceReturn.items))
+                      .join(Invoice, Invoice.id == InvoiceReturn.invoice_id)
+                      .join(Customer, Customer.id == InvoiceReturn.customer_id)
+                      .where(InvoiceReturn.return_date.between(date_from, date_to)))
+    for r, inv_no, inv_status, name, name_hi in rets:
+        events[r.return_date].append({
+            "type": "return", "id": r.id, "created_at": r.created_at, "customer_id": r.customer_id,
+            "customer_name": name, "customer_name_hi": name_hi, "amount": money(r.total),
+            # a return on a cancelled bill no longer counts, so show it like a cancelled entry
+            "status": r.status if inv_status == "final" else "cancelled",
+            "reference": inv_no,
+            "detail": ", ".join(f"{i.name_en} {format_qty(i.quantity)}{i.unit}" for i in r.items),
+            "invoice_id": r.invoice_id,
+        })
+
     days, tot = [], {"sales": ZERO, "bills": 0, "jama": ZERO, "jama_count": 0, "cancelled": 0}
     for d in sorted(events, reverse=True):
         items = sorted(events[d], key=lambda e: (e["created_at"], e["type"]), reverse=True)
-        s = sum((e["amount"] for e in items if e["type"] == "bill" and e["status"] == "final"), ZERO)
+        s = sum((e["amount"] for e in items if e["type"] == "bill" and e["status"] == "final"), ZERO) - sum(
+            (e["amount"] for e in items if e["type"] == "return" and e["status"] == "active"), ZERO)
         j = sum((e["amount"] for e in items if e["type"] == "jama" and e["status"] == "active"), ZERO)
         tot["sales"] += s
         tot["jama"] += j

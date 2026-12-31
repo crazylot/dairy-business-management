@@ -39,20 +39,23 @@ def customer_totals(db: Session, customer_ids: list[int] | None = None) -> dict[
     """Per-customer purchases, payments, balance and last activity date in one query."""
     purchases = func.sum(
         func.coalesce(LedgerEntry.debit, 0)).filter(LedgerEntry.entry_type.in_(["invoice", "opening_balance"]))
-    reversals = func.sum(func.coalesce(LedgerEntry.credit, 0)).filter(LedgerEntry.entry_type == "invoice_reversal")
+    # bills that were cancelled or had goods returned reduce purchases (a cancelled return adds them back)
+    reversals = func.sum(func.coalesce(LedgerEntry.credit, 0)).filter(
+        LedgerEntry.entry_type.in_(["invoice_reversal", "return"]))
+    ret_rev = func.sum(func.coalesce(LedgerEntry.debit, 0)).filter(LedgerEntry.entry_type == "return_reversal")
     payments = func.sum(func.coalesce(LedgerEntry.credit, 0)).filter(LedgerEntry.entry_type == "payment")
     pay_rev = func.sum(func.coalesce(LedgerEntry.debit, 0)).filter(LedgerEntry.entry_type == "payment_reversal")
     q = select(
         LedgerEntry.customer_id,
-        purchases, reversals, payments, pay_rev,
+        purchases, reversals, ret_rev, payments, pay_rev,
         func.sum(LedgerEntry.debit), func.sum(LedgerEntry.credit), func.max(LedgerEntry.entry_date),
     ).group_by(LedgerEntry.customer_id)
     if customer_ids is not None:
         q = q.where(LedgerEntry.customer_id.in_(customer_ids))
     out = {}
-    for cid, pur, rev, pay, prev, deb, cred, last in db.execute(q):
+    for cid, pur, rev, rrev, pay, prev, deb, cred, last in db.execute(q):
         out[cid] = {
-            "total_purchases": money(pur) - money(rev),
+            "total_purchases": money(pur) - money(rev) + money(rrev),
             "total_payments": money(pay) - money(prev),
             "balance": money(deb) - money(cred),
             "last_activity": last,
@@ -61,13 +64,14 @@ def customer_totals(db: Session, customer_ids: list[int] | None = None) -> dict[
 
 
 def post_entry(db: Session, *, customer_id: int, entry_date: dt.date, entry_type: str, debit=ZERO, credit=ZERO,
-               invoice_id: int | None = None, payment_id: int | None = None, description: str | None = None,
-               user_id: int | None = None) -> LedgerEntry:
+               invoice_id: int | None = None, payment_id: int | None = None, return_id: int | None = None,
+               description: str | None = None, user_id: int | None = None) -> LedgerEntry:
     debit, credit = money(debit), money(credit)
     if (debit > 0) == (credit > 0) or debit < 0 or credit < 0:
         raise LedgerError("A ledger entry must be either a debit or a credit")
     e = LedgerEntry(customer_id=customer_id, entry_date=entry_date, entry_type=entry_type, debit=debit,
-                    credit=credit, invoice_id=invoice_id, payment_id=payment_id, description=description,
+                    credit=credit, invoice_id=invoice_id, payment_id=payment_id, return_id=return_id,
+                    description=description,
                     created_by_id=user_id)
     db.add(e)
     db.flush()
@@ -140,5 +144,6 @@ def ledger_rows(db: Session, customer_id: int, date_from: dt.date | None = None,
             "id": e.id, "entry_date": e.entry_date, "entry_type": e.entry_type, "description": e.description,
             "debit": money(e.debit), "credit": money(e.credit), "running_balance": running,
             "invoice_id": e.invoice_id, "invoice_number": inv_no, "payment_id": e.payment_id,
+            "return_id": e.return_id,
         })
     return rows

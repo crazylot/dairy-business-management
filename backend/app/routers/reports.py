@@ -11,6 +11,7 @@ from ..models import Invoice, Payment, User
 from ..money import ZERO, money, today
 from ..services import reports
 from ..services.ledger import customer_totals
+from ..services.returns import returns_between
 from .invoices import summary
 
 router = APIRouter(prefix="/api", tags=["reports"])
@@ -24,7 +25,8 @@ def dashboard(db: Session = Depends(get_db), _: User = Depends(get_current_user)
     def sales_between(a: dt.date, b: dt.date):
         n, s = db.execute(select(func.count(Invoice.id), func.coalesce(func.sum(Invoice.subtotal), 0))
                           .where(Invoice.status == "final", Invoice.invoice_date.between(a, b))).one()
-        return n, money(s)
+        returned = sum((money(t) for _, t, _ in returns_between(db, a, b)), ZERO)  # net of goods given back
+        return n, money(s) - returned
 
     def paid_between(a: dt.date, b: dt.date):
         return money(db.execute(select(func.coalesce(func.sum(Payment.amount), 0))
