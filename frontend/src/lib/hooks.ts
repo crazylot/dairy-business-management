@@ -39,18 +39,26 @@ export function useDebounced<T>(value: T, ms = 250): T {
 
 export async function fetchInvoicePdf(inv: Pick<Invoice, "id" | "invoice_number" | "customer_name">): Promise<File> {
   const blob = await api.blob(`/api/invoices/${inv.id}/pdf`);
-  const name = `${inv.invoice_number.replace(/\//g, "-")}_${inv.customer_name.replace(/[^\w]+/g, "_")}.pdf`;
-  return new File([blob], name, { type: "application/pdf" });
+  return new File([blob], `${billFileName(inv)}.pdf`, { type: "application/pdf" });
 }
 
+/** The bill as one PNG picture (same layout as the PDF). */
+export async function fetchInvoiceImage(inv: Pick<Invoice, "id" | "invoice_number" | "customer_name">): Promise<File> {
+  const blob = await api.blob(`/api/invoices/${inv.id}/image`);
+  return new File([blob], `${billFileName(inv)}.png`, { type: "image/png" });
+}
+
+const billFileName = (inv: Pick<Invoice, "invoice_number" | "customer_name">) =>
+  `${inv.invoice_number.replace(/\//g, "-")}_${inv.customer_name.replace(/[^\w]+/g, "_")}`;
+
 /**
- * Share the bill on WhatsApp.
- * 1) Android Chrome / installed PWA: native share sheet with the PDF attached + message.
- * 2) Fallback: download the PDF and open WhatsApp chat with the message prefilled.
+ * Share the bill on WhatsApp, as a photo (short message) or a PDF (full message).
+ * 1) Android Chrome / installed PWA: native share sheet with the file attached + message.
+ * 2) Fallback: download the file and open WhatsApp chat with the message prefilled.
  */
-export async function shareInvoice(inv: Invoice): Promise<"shared" | "fallback" | "cancelled"> {
-  const text = inv.whatsapp_message || "";
-  const file = await fetchInvoicePdf(inv);
+export async function shareInvoice(inv: Invoice, as: "photo" | "pdf"): Promise<"shared" | "fallback" | "cancelled"> {
+  const text = (as === "photo" ? inv.whatsapp_message_short : inv.whatsapp_message) || "";
+  const file = as === "photo" ? await fetchInvoiceImage(inv) : await fetchInvoicePdf(inv);
   const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean };
   if (nav.share && nav.canShare?.({ files: [file] })) {
     try {

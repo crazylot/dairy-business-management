@@ -297,6 +297,7 @@ class InvoiceOut(ORM):
     items: list[InvoiceItemOut]
     current_balance: Decimal | None = None
     whatsapp_message: str | None = None
+    whatsapp_message_short: str | None = None  # sent with the bill photo
     # Returns and later Jama against this bill. With none of them, net_total == subtotal,
     # total_jama == payment_received and final_balance == balance_after.
     returns: list[ReturnOut] = []

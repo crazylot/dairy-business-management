@@ -12,7 +12,7 @@ from ..money import format_qty
 from ..schemas import (CancelIn, DuplicateCheckIn, InvoiceCreate, InvoiceItemOut, InvoiceOut, InvoiceSummary, ParseIn,
                        ParseOut, ReturnCreate, ReturnOut)
 from ..services import billing, ledger, returns
-from ..services.pdf import render_invoice_pdf
+from ..services.pdf import render_invoice_image, render_invoice_pdf
 
 router = APIRouter(prefix="/api", tags=["billing"])
 
@@ -30,6 +30,7 @@ def invoice_out(db: Session, inv: Invoice) -> InvoiceOut:
         balance_after=inv.balance_after, notes=inv.notes, cancel_reason=inv.cancel_reason, created_at=inv.created_at,
         items=items, current_balance=ledger.customer_balance(db, inv.customer_id),
         whatsapp_message=billing.whatsapp_message(inv, bs.business_name, fig),
+        whatsapp_message_short=billing.whatsapp_message(inv, bs.business_name, fig, short=True),
         returns=[ReturnOut.model_validate(r) for r in inv.returns], **fig)
 
 
@@ -138,3 +139,17 @@ def invoice_pdf(invoice_id: int, db: Session = Depends(get_db), _: User = Depend
     fname = f"{inv.invoice_number.replace('/', '-')}_{inv.customer.name.replace(' ', '_')}.pdf"
     return Response(pdf, media_type="application/pdf",
                     headers={"Content-Disposition": f'inline; filename="{fname.encode("ascii", "ignore").decode()}"'})
+
+
+@router.get("/invoices/{invoice_id}/image")
+def invoice_image(invoice_id: int, db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+    """The bill as one PNG photo: same layout as the PDF, for sharing on WhatsApp."""
+    inv = billing.load_invoice(db, invoice_id)
+    if not inv:
+        raise HTTPException(404, "Invoice not found")
+    try:
+        png = render_invoice_image(inv, billing.get_business(db), returns.bill_figures(db, inv))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return Response(png, media_type="image/png",
+                    headers={"Content-Disposition": f'inline; filename="{inv.invoice_number.replace("/", "-")}.png"'})

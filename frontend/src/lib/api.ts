@@ -91,7 +91,7 @@ export type Invoice = {
   id: number; invoice_number: string; customer_id: number; customer_name: string; customer_name_hi: string | null; customer_phone: string | null;
   invoice_date: string; status: "final" | "cancelled"; subtotal: string; previous_balance: string; payment_received: string;
   balance_after: string; notes: string | null; cancel_reason: string | null; created_at: string; items: InvoiceItem[];
-  current_balance: string | null; whatsapp_message: string | null;
+  current_balance: string | null; whatsapp_message: string | null; whatsapp_message_short: string | null;
   /** Goods given back and Jama taken later against this bill. Without them these equal the original figures. */
   returns: ReturnRec[]; returns_total: string; net_total: string; later_jama: string; total_jama: string; final_balance: string;
 };

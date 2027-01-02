@@ -38,7 +38,7 @@ A mobile-first, installable (PWA) billing app for a small dairy business — a s
 | **Jama** | Record payments independently of bills; partial, multiple and advance payments; cancel wrong entries (a reversal entry is added). |
 | **Invoices** | A5 PDF in English + Hindi (Noto Sans Devanagari, correctly shaped), logo, previous balance, Jama, balance due. Cancelling a bill voids it and keeps the record. |
 | **Returns** | Goods given back after a bill: open the bill → **Return items**, enter quantities. Credited at the bill's rate, never more than was billed. The bill keeps its original items; the PDF adds a "Returned / वापसी" section and the net bill. Several returns per bill; a wrong return can be undone. **Jama** on the bill page records money against that bill. |
-| **WhatsApp** | Native Android share sheet with the PDF attached and a pre-filled message; falls back to download + `wa.me` link. |
+| **WhatsApp** | **Send Photo** (the bill as one picture, with a short message) or **Send PDF** (with the full item list), through the native Android share sheet; falls back to download + `wa.me` link. |
 | **Reports** | Sales are net of returns (a return counts on the day the goods came back). Daily / weekly / monthly sales, customer-wise sales, customer-wise baaki, product-wise sales, Jama collection. Excel & CSV export. |
 | **Settings** | Business name/address/logo/bill prefix, products, change password, staff logins. |
 
@@ -86,7 +86,7 @@ backend/
       parser.py        deterministic Hinglish parser (pure, no DB)
       billing.py       preview, rate resolution, create/cancel invoice, numbering, WhatsApp text
       ledger.py        balances, payments, voids, running ledger
-      pdf.py           bilingual A5 invoice PDF
+      pdf.py           bilingual A5 invoice PDF, and the same bill as a PNG photo
       reports.py       reports + CSV/XLSX export
     routers/           auth, settings, products, customers, invoices, payments, reports
     assets/fonts/      Noto Sans + Noto Sans Devanagari (SIL OFL)
@@ -275,7 +275,7 @@ Open the Vercel URL in **Chrome**, tap **⋮ → Add to Home screen / Install ap
 1. Tap the big **+ New Bill** button.
 2. Type the customer name on the first line, then one item per line, e.g. `Paneer 10kg 320`. Add `5000 jama` if money was received.
 3. Tap **Check Bill**. Check the customer, quantities and rates (yellow means please check). Change anything by tapping it.
-4. Tap **Save Bill**, then **Share on WhatsApp** and choose the customer's chat.
+4. Tap **Save Bill**, then **Send Photo on WhatsApp** (or **Send PDF**) and choose the customer's chat.
 
 **Money received later**: tap **Jama**, search the customer, type the amount, then **Save Jama**.
 

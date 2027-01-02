@@ -251,20 +251,24 @@ def load_invoice(db: Session, invoice_id: int) -> Invoice | None:
 
 
 # ------------------------------------------------------------------ sharing
-def whatsapp_message(inv: Invoice, business_name: str, figures: dict | None = None) -> str:
+def whatsapp_message(inv: Invoice, business_name: str, figures: dict | None = None, short: bool = False) -> str:
+    """short: totals only, sent with the bill photo (which already shows every item)."""
     name = inv.customer.name
     lines = [f"Namaste {name} ji,", "", f"Aapka {inv.invoice_date.strftime('%d-%m-%Y')} ka dairy bill "
              f"({inv.invoice_number}) attached hai.", ""]
-    for it in inv.items:
-        lines.append(f"• {it.name_en} {format_qty(it.quantity)} {it.unit} × {format_inr(it.rate)} = {format_inr(it.amount)}")
-    lines += ["", f"Total Bill: {format_inr(inv.subtotal)}"]
+    if not short:
+        for it in inv.items:
+            lines.append(f"• {it.name_en} {format_qty(it.quantity)} {it.unit} × {format_inr(it.rate)} = {format_inr(it.amount)}")
+        lines.append("")
+    lines.append(f"Total Bill: {format_inr(inv.subtotal)}")
     active = [r for r in inv.returns if r.status == "active"] if figures else []
     if active:
-        lines += ["", "Wapas (Returned):"]
-        for r in active:
-            for ri in r.items:
-                lines.append(f"• {ri.name_en} {format_qty(ri.quantity)} {ri.unit} × {format_inr(ri.rate)} = "
-                             f"-{format_inr(ri.amount)}")
+        if not short:
+            lines += ["", "Wapas (Returned):"]
+            for r in active:
+                for ri in r.items:
+                    lines.append(f"• {ri.name_en} {format_qty(ri.quantity)} {ri.unit} × {format_inr(ri.rate)} = "
+                                 f"-{format_inr(ri.amount)}")
         lines += [f"Total Wapas: -{format_inr(figures['returns_total'])}",
                   f"Net Bill: {format_inr(figures['net_total'])}"]
     if money(inv.previous_balance) != 0:
