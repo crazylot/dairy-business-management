@@ -1,10 +1,12 @@
 import type { Metadata, Viewport } from "next";
-import { Noto_Sans, Noto_Sans_Devanagari } from "next/font/google";
+import localFont from "next/font/local";
 import { ServiceWorker } from "@/components/ServiceWorker";
 import "./globals.css";
 
-const noto = Noto_Sans({ subsets: ["latin"], weight: ["400", "500", "600", "700"], variable: "--font-noto", display: "swap" });
-const notoDeva = Noto_Sans_Devanagari({ subsets: ["devanagari"], weight: ["400", "600", "700"], variable: "--font-noto-deva", display: "swap" });
+// Fonts live in the repo so builds never depend on Google Fonts (it sometimes returns font URLs without a file extension, which crashes `next build`).
+// adjustFontFallback is off so ₹ comes from Noto Sans Devanagari, not from an Arial fallback placed before it.
+const noto = localFont({ src: "../fonts/NotoSans-latin.woff2", weight: "100 900", variable: "--font-noto", display: "swap", adjustFontFallback: false });
+const notoDeva = localFont({ src: "../fonts/NotoSansDevanagari.woff2", weight: "100 900", variable: "--font-noto-deva", display: "swap", adjustFontFallback: false });
 
 export const metadata: Metadata = {
   title: "Dairy Bill",
