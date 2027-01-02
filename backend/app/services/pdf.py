@@ -7,8 +7,10 @@ out of the box. Page size is A5 so the bill is readable on a phone when shared o
 from __future__ import annotations
 
 import io
+import threading
 from pathlib import Path
 
+import pypdfium2 as pdfium
 from fpdf import FPDF
 from fpdf.enums import XPos, YPos
 
@@ -22,10 +24,17 @@ GREY = (90, 90, 90)
 RED = (176, 32, 32)
 LIGHT_RED = (253, 242, 242)
 
+# Bill photo: laid out on one very tall page (so no page breaks), then cropped to the content.
+PHOTO_PAGE_MM = 5000
+PHOTO_WIDTH_PX = 1240
+PHOTO_MAX_HEIGHT_PX = 16000
+PT_PER_MM = 72 / 25.4
+_pdfium_lock = threading.Lock()  # PDFium is not thread-safe and requests run in a thread pool
+
 
 class InvoicePDF(FPDF):
-    def __init__(self):
-        super().__init__(orientation="P", unit="mm", format="A5")
+    def __init__(self, page_format="A5"):
+        super().__init__(orientation="P", unit="mm", format=page_format)
         self.add_font("Noto", "", str(FONT_DIR / "NotoSans-Regular.ttf"))
         self.add_font("Noto", "B", str(FONT_DIR / "NotoSans-Bold.ttf"))
         self.add_font("NotoDeva", "", str(FONT_DIR / "NotoSansDevanagari-Regular.ttf"))
@@ -57,7 +66,34 @@ def customer_display_name(name: str, name_hi: str | None) -> str:
 
 def render_invoice_pdf(inv: Invoice, bs: BusinessSettings, figures: dict | None = None) -> bytes:
     """figures: from services.returns.bill_figures. Without it the bill prints its original snapshot."""
-    pdf = InvoicePDF()
+    pdf, _ = _build_invoice(inv, bs, figures)
+    return bytes(pdf.output())
+
+
+def render_invoice_image(inv: Invoice, bs: BusinessSettings, figures: dict | None = None) -> bytes:
+    """The same bill as one PNG picture, for customers who prefer a photo to a PDF."""
+    pdf, bottom = _build_invoice(inv, bs, figures, page_format=(148, PHOTO_PAGE_MM))
+    if pdf.pages_count > 1:
+        raise ValueError("This bill is too long for a photo. Please send the PDF.")
+    height = bottom + 6
+    data = bytes(pdf.output())
+    with _pdfium_lock:
+        doc = pdfium.PdfDocument(data)
+        try:
+            page = doc[0]
+            scale = min(PHOTO_WIDTH_PX / page.get_width(), PHOTO_MAX_HEIGHT_PX / (height * PT_PER_MM))
+            crop_bottom = page.get_height() - height * PT_PER_MM
+            img = page.render(scale=scale, crop=(0, crop_bottom, 0, 0)).to_pil().convert("RGB")
+        finally:
+            doc.close()
+    buf = io.BytesIO()
+    img.save(buf, "PNG", optimize=True)
+    return buf.getvalue()
+
+
+def _build_invoice(inv: Invoice, bs: BusinessSettings, figures: dict | None, page_format="A5") -> tuple[InvoicePDF, float]:
+    """Lay out the bill. Returns the document and the y (mm) where the content ends on the last page."""
+    pdf = InvoicePDF(page_format)
     pdf.footer_text = "Computer generated bill"
     pdf.alias_nb_pages()
     pdf.add_page()
@@ -200,10 +236,11 @@ def render_invoice_pdf(inv: Invoice, bs: BusinessSettings, figures: dict | None 
         pdf.set_text_color(*GREEN)
         pdf.multi_cell(w, 5, bs.invoice_footer, align="C", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
+    bottom = pdf.get_y()
     if inv.status == "cancelled":
-        _cancel_stamp(pdf, inv.cancel_reason)
+        _cancel_stamp(pdf, pdf.h / 2 if page_format == "A5" else bottom / 2)
 
-    return bytes(pdf.output())
+    return pdf, bottom
 
 
 def _returns_table(pdf: FPDF, rets, cols, w) -> None:
@@ -246,15 +283,16 @@ def _returns_table(pdf: FPDF, rets, cols, w) -> None:
     pdf.ln(2)
 
 
-def _cancel_stamp(pdf: FPDF, reason: str | None) -> None:
+def _cancel_stamp(pdf: FPDF, mid: float) -> None:
+    """mid: height (mm) of the middle of the stamp."""
     for page in range(1, pdf.pages_count + 1):
         pdf.page = page
-        with pdf.rotation(30, x=pdf.w / 2, y=pdf.h / 2):
+        with pdf.rotation(30, x=pdf.w / 2, y=mid):
             pdf.set_font("Noto", "B", 44)
             pdf.set_text_color(200, 30, 30)
-            pdf.set_xy(0, pdf.h / 2 - 12)
+            pdf.set_xy(0, mid - 12)
             pdf.cell(pdf.w, 14, "CANCELLED", align="C")
             pdf.set_font("Noto", "B", 20)
-            pdf.set_xy(0, pdf.h / 2 + 3)
+            pdf.set_xy(0, mid + 3)
             pdf.cell(pdf.w, 10, "रद्द", align="C")
     pdf.page = pdf.pages_count
